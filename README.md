@@ -2,6 +2,8 @@
 
 Two real-time ray-marched reconstructions — the Pantheon in Rome and the Parthenon in Athens — built with Vue 3 and WebGL2. The architecture is drawn from signed distance fields (SDFs); there are no imported meshes or bitmap assets in the scenes.
 
+**Live:** https://hdlopesrocha.github.io/sdf-buildings/
+
 Use the *Pantheon / Parthenon* switch below the title to move between the two monuments.
 
 ## Run it

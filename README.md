@@ -1,6 +1,6 @@
 # Pantheon & Parthenon — Signed Distance Field Studies
 
-Two real-time ray-marched reconstructions — the Pantheon in Rome and the Parthenon in Athens — built with Vue 3 and WebGL2. The architecture is drawn from signed distance fields (SDFs); there are no imported meshes or bitmap assets in the scenes.
+Two real-time ray-marched reconstructions — the Pantheon in Rome and the Parthenon in Athens — built with Vue 3 and WebGL. The architecture is drawn from signed distance fields (SDFs); there are no imported meshes or bitmap assets in the scenes.
 
 **Live:** https://hdlopesrocha.github.io/sdf-buildings/
 
@@ -20,7 +20,9 @@ npm run build
 npm run preview
 ```
 
-The app requires WebGL2 with hardware acceleration. If WebGL2 is unavailable, a clear error screen is shown.
+The app uses WebGL2 when available and falls back to WebGL1. Hardware acceleration is strongly recommended; if no WebGL context can be created, a clear error screen is shown.
+
+On WebGL1 the shaders are rewritten to GLSL ES 1.00 at runtime. The device must support `OES_standard_derivatives` and high-precision fragment shaders. HDR render targets use `OES_texture_half_float` with `EXT_color_buffer_half_float` when available; otherwise the renderer falls back to 8-bit targets. If the full scene shader is too complex for a driver to link, the renderer automatically retries with a reduced step-count profile.
 
 Shareable camera links: `?view=rotunda&sun=0.45` and `?scene=parthenon&view=east&sun=0.45`. Sunlight is `0`–`1`.
 
@@ -74,7 +76,7 @@ The camera presets are: Facade, Piazza, Aerial, Portico, Columns, Rotunda, Apse 
 
 ## Rendering notes
 
-- WebGL2 fragment-shader ray marcher over a single procedural SDF scene
+- WebGL1/WebGL2 fragment-shader ray marcher over a single procedural SDF scene
 - Temporal accumulation with sub-pixel jitter when the camera is still
 - HDR render target with a soft threshold bloom and ACES-style tone mapping
 - Low internal resolution is upscaled with a light sharpen pass; the quality selector trades resolution for speed
@@ -86,4 +88,4 @@ Dimensions follow the documented metric figures for the Pantheon. The model is i
 
 ## Stack
 
-Vue 3 · Vite · WebGL2 / GLSL ES 3.00 · No runtime 3D libraries
+Vue 3 · Vite · WebGL 1/2 · GLSL ES 1.00/3.00 · No runtime 3D libraries

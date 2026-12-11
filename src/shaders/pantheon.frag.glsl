@@ -47,19 +47,97 @@ const float ENT_Y1 = 15.45;
 const float PED_TOP = 19.85;
 const float REAR_Z = -33.35;
 
+// WebGL2 keeps the compact constant tables. GLSL ES 1.00 (WebGL 1) does not
+// allow array constructors or indexing an array with a function parameter, so
+// the reduced shader uses equivalent accessor functions instead.
+#ifdef WEBGL1
+vec2 porchColumnImpl(int index) {
+  if (index <= 0) return vec2(-15.10, -40.55);
+  if (index == 1) return vec2(-10.95, -40.55);
+  if (index == 2) return vec2(-6.75, -40.55);
+  if (index == 3) return vec2(-2.65, -40.55);
+  if (index == 4) return vec2( 2.65, -40.55);
+  if (index == 5) return vec2( 6.75, -40.55);
+  if (index == 6) return vec2( 10.95, -40.55);
+  if (index == 7) return vec2( 15.10, -40.55);
+  if (index == 8) return vec2(-15.10, REAR_Z);
+  if (index == 9) return vec2(-10.95, REAR_Z);
+  if (index == 10) return vec2(-6.75, REAR_Z);
+  if (index == 11) return vec2(-2.25, REAR_Z);
+  if (index == 12) return vec2( 2.25, REAR_Z);
+  if (index == 13) return vec2( 6.75, REAR_Z);
+  if (index == 14) return vec2( 10.95, REAR_Z);
+  return vec2(15.10, REAR_Z);
+}
+#define PORCH_COLUMN(index) porchColumnImpl(index)
+
+float nicheAngleImpl(int index) {
+  if (index <= 0) return 0.0;
+  if (index == 1) return PI * 0.25;
+  if (index == 2) return PI * 0.5;
+  if (index == 3) return PI * 0.75;
+  if (index == 4) return -PI * 0.75;
+  if (index == 5) return -PI * 0.5;
+  return -PI * 0.25;
+}
+#define NICHE_ANGLE_AT(index) nicheAngleImpl(index)
+
+float nicheHalfImpl(int index) {
+  if (index == 2 || index == 5) return 2.48;
+  if (index == 0) return 4.05;
+  return 2.00;
+}
+#define NICHE_HALF_AT(index) nicheHalfImpl(index)
+
+float nicheSpringImpl(int index) {
+  if (index == 2 || index == 5) return 5.95;
+  if (index == 0) return 7.45;
+  return 5.10;
+}
+#define NICHE_SPRING_AT(index) nicheSpringImpl(index)
+
+float nicheSemiImpl(int index) {
+  if (index == 0 || index == 2 || index == 5) return 1.0;
+  return 0.0;
+}
+#define NICHE_SEMI_AT(index) nicheSemiImpl(index)
+#else
 const vec2 PORCH_COLUMNS[16] = vec2[16](
   vec2(-15.10, -40.55), vec2(-10.95, -40.55), vec2(-6.75, -40.55), vec2(-2.65, -40.55),
   vec2(  2.65, -40.55), vec2(  6.75, -40.55), vec2( 10.95, -40.55), vec2( 15.10, -40.55),
   vec2(-15.10, REAR_Z), vec2(-10.95, REAR_Z), vec2(-6.75, REAR_Z), vec2(-2.25, REAR_Z),
   vec2(  2.25, REAR_Z), vec2(  6.75, REAR_Z), vec2( 10.95, REAR_Z), vec2( 15.10, REAR_Z)
 );
+#define PORCH_COLUMN(index) PORCH_COLUMNS[index]
 
 const float NICHE_ANGLE[7] = float[7](
   0.0, PI * 0.25, PI * 0.5, PI * 0.75, -PI * 0.75, -PI * 0.5, -PI * 0.25
 );
+#define NICHE_ANGLE_AT(index) NICHE_ANGLE[index]
+
 const float NICHE_HALF[7] = float[7](4.05, 2.00, 2.48, 2.00, 2.00, 2.48, 2.00);
+#define NICHE_HALF_AT(index) NICHE_HALF[index]
+
 const float NICHE_SPRING[7] = float[7](7.45, 5.10, 5.95, 5.10, 5.10, 5.95, 5.10);
+#define NICHE_SPRING_AT(index) NICHE_SPRING[index]
+
 const float NICHE_SEMI[7] = float[7](1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0);
+#define NICHE_SEMI_AT(index) NICHE_SEMI[index]
+#endif
+
+// Loop budgets. The reduced profile is only used when the full shader fails to
+// link on a constrained driver.
+#ifdef SHADER_LOW
+#define TRACE_STEPS 120
+#define SHADOW_STEPS 12
+#define FBM_OCTAVES 3
+#define BEAM_SAMPLES 6
+#else
+#define TRACE_STEPS 220
+#define SHADOW_STEPS 38
+#define FBM_OCTAVES 5
+#define BEAM_SAMPLES 14
+#endif
 
 const vec3 PORPHYRY = vec3(0.245, 0.090, 0.075);
 const vec3 SERPENTINE = vec3(0.095, 0.145, 0.105);
@@ -104,13 +182,19 @@ float vnoise(vec3 x) {
 float fbm(vec3 p, int octaves) {
   float value = 0.0;
   float amplitude = 0.5;
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < FBM_OCTAVES; i++) {
     if (i >= octaves) break;
     value += amplitude * vnoise(p);
     p = p * 2.03 + vec3(11.4, 3.1, 7.7);
     amplitude *= 0.5;
   }
   return value;
+}
+
+// GLSL ES 1.00 has no isnan/isinf, so test for both explicitly.
+bool brokenColor(vec3 c) {
+  return !(c.x == c.x && c.y == c.y && c.z == c.z) ||
+         max(abs(c.x), max(abs(c.y), abs(c.z))) > 1.0e20;
 }
 
 // Procedural height field used to add weathering and stone grain to otherwise
@@ -346,15 +430,15 @@ float cofferMask(vec3 p) {
 }
 
 float nicheCavity(vec3 p, int index) {
-  float ang = NICHE_ANGLE[index];
+  float ang = NICHE_ANGLE_AT(index);
   float ca = cos(ang);
   float sa = sin(ang);
   float radial = p.x * sa + p.z * ca;
   float tangent = p.x * ca - p.z * sa;
 
-  if (NICHE_SEMI[index] > 0.5) {
-    float radius = NICHE_HALF[index];
-    float springY = NICHE_SPRING[index];
+  if (NICHE_SEMI_AT(index) > 0.5) {
+    float radius = NICHE_HALF_AT(index);
+    float springY = NICHE_SPRING_AT(index);
     vec3 q = vec3(tangent, p.y, radial - (R_IN - 0.10));
     float body = sdCappedCylinderY(q, radius, -0.05, springY);
     float vault = length(vec3(tangent, p.y - springY, radial - (R_IN - 0.10))) - radius;
@@ -362,8 +446,8 @@ float nicheCavity(vec3 p, int index) {
     return min(body, vault);
   }
 
-  float halfW = NICHE_HALF[index];
-  float springY = NICHE_SPRING[index];
+  float halfW = NICHE_HALF_AT(index);
+  float springY = NICHE_SPRING_AT(index);
   float depth = index == 0 ? 2.05 : 1.55;
   float centerR = R_IN + depth * 0.5 - 0.30;
 
@@ -374,12 +458,12 @@ float nicheCavity(vec3 p, int index) {
 }
 
 float aedicula(vec3 p, int index) {
-  float ang = NICHE_ANGLE[index];
+  float ang = NICHE_ANGLE_AT(index);
   float ca = cos(ang);
   float sa = sin(ang);
   float radial = p.x * sa + p.z * ca;
   float tangent = p.x * ca - p.z * sa;
-  float halfW = NICHE_HALF[index];
+  float halfW = NICHE_HALF_AT(index);
   float r = R_IN - 0.52;
 
   if (p.y > 10.6 || radial < R_IN - 2.1) return 10.0;
@@ -436,7 +520,7 @@ float sideAltars(vec3 p) {
   float a = atan(p.x, p.z);
   float d = 10.0;
   for (int i = 1; i < 7; i++) {
-    float ang = NICHE_ANGLE[i];
+    float ang = NICHE_ANGLE_AT(i);
     float delta = atan(sin(a - ang), cos(a - ang));
     if (abs(delta) > 0.115) continue;
 
@@ -444,7 +528,7 @@ float sideAltars(vec3 p) {
     float sa = sin(ang);
     float tangent = p.x * ca - p.z * sa;
     float r = p.x * sa + p.z * ca;
-    float centerR = R_IN + (NICHE_SEMI[i] > 0.5 ? 1.25 : 0.82);
+    float centerR = R_IN + (NICHE_SEMI_AT(i) > 0.5 ? 1.25 : 0.82);
     vec3 q = vec3(tangent, p.y, r - centerR);
 
     float step0 = sdBox(q - vec3(0.0, 0.08, 0.0), vec3(0.88, 0.08, 0.55));
@@ -471,7 +555,7 @@ float atticRecess(vec3 p) {
   float a = atan(p.x, p.z);
   float d = 10.0;
   for (int i = 0; i < 7; i++) {
-    float ang = NICHE_ANGLE[i];
+    float ang = NICHE_ANGLE_AT(i);
     float delta = atan(sin(a - ang), cos(a - ang));
     if (abs(delta) > 0.12) continue;
 
@@ -562,7 +646,7 @@ float porticoStructure(vec3 p) {
   // colonnade
   if (p.y > 0.0 && p.y < COL_H + 0.2) {
     for (int i = 0; i < 16; i++) {
-      d = min(d, sdColumn(p, PORCH_COLUMNS[i], COL_H, 0.74));
+      d = min(d, sdColumn(p, PORCH_COLUMN(i), COL_H, 0.74));
     }
   }
 
@@ -676,7 +760,7 @@ float mapScene(vec3 p) {
   // Seven great exedrae, four rectangular and three half-domed.
   if (p.y < 12.0 && radial > R_IN - 2.2) {
     for (int i = 0; i < 7; i++) {
-      float ang = NICHE_ANGLE[i];
+      float ang = NICHE_ANGLE_AT(i);
       float dirDot = dot(normalize(p.xz + vec2(0.0001)), vec2(sin(ang), cos(ang)));
       if (dirDot > 0.80) {
         rotor = max(rotor, -nicheCavity(p, i));
@@ -701,7 +785,7 @@ float mapScene(vec3 p) {
 
   if (p.y > 0.0 && p.y < 10.5 && radial > 17.0 && radial < R_IN - 0.05) {
     for (int i = 0; i < 7; i++) {
-      float ang = NICHE_ANGLE[i];
+      float ang = NICHE_ANGLE_AT(i);
       float dirDot = dot(normalize(p.xz + vec2(0.0001)), vec2(sin(ang), cos(ang)));
       if (dirDot > 0.77) {
         d = min(d, aedicula(p, i));
@@ -803,8 +887,8 @@ float mapShadow(vec3 p) {
     if (p.y < COL_H + 1.0) {
       for (int i = 0; i < 16; i++) {
         vec3 q = p;
-        q.x -= PORCH_COLUMNS[i].x;
-        q.z -= PORCH_COLUMNS[i].y;
+        q.x -= PORCH_COLUMN(i).x;
+        q.z -= PORCH_COLUMN(i).y;
         float shaft = sdCappedCylinderY(q, 0.78, 0.0, COL_H);
         float capital = sdCappedCylinderY(q, 1.10, COL_H - 1.15, COL_H);
         float base = sdCappedCylinderY(q, 1.02, 0.0, 1.0);
@@ -1021,14 +1105,14 @@ float sideAltarMaterial(vec3 p) {
   if (radial < R_IN + 0.1) return 0.0;
   float a = atan(p.x, p.z);
   for (int i = 1; i < 7; i++) {
-    float ang = NICHE_ANGLE[i];
+    float ang = NICHE_ANGLE_AT(i);
     float delta = atan(sin(a - ang), cos(a - ang));
     if (abs(delta) > 0.12) continue;
     float ca = cos(ang);
     float sa = sin(ang);
     float tangent = p.x * ca - p.z * sa;
     float r = p.x * sa + p.z * ca;
-    float centerR = R_IN + (NICHE_SEMI[i] > 0.5 ? 1.25 : 0.82);
+    float centerR = R_IN + (NICHE_SEMI_AT(i) > 0.5 ? 1.25 : 0.82);
     if (abs(tangent) < 0.80 && abs(r - centerR) < 0.50) {
       bool gold = (abs(tangent) < 0.045 && p.y > 1.05 && p.y < 1.80) ||
                   (abs(tangent) < 0.25 && abs(p.y - 1.56) < 0.06) ||
@@ -1091,10 +1175,10 @@ bool porchColumnAt(vec3 p, out vec2 center) {
   if (p.z > -26.8 || p.z < -42.2 || p.y > 14.4 || p.y < 0.0) return false;
   float best = 1e5;
   for (int i = 0; i < 16; i++) {
-    float d = length(p.xz - PORCH_COLUMNS[i]);
+    float d = length(p.xz - PORCH_COLUMN(i));
     if (d < best) {
       best = d;
-      center = PORCH_COLUMNS[i];
+      center = PORCH_COLUMN(i);
     }
   }
   return best < 1.18;
@@ -1110,8 +1194,8 @@ bool nearAedicula(vec3 p) {
   if (p.y < 0.25 || p.y > 10.7 || r < R_IN - 1.35 || r > R_IN - 0.02) return false;
   float a = atan(p.x, p.z);
   for (int i = 0; i < 7; i++) {
-    float d = abs(atan(sin(a - NICHE_ANGLE[i]), cos(a - NICHE_ANGLE[i])));
-    if (d < (NICHE_HALF[i] + 1.5) / R_IN) return true;
+    float d = abs(atan(sin(a - NICHE_ANGLE_AT(i)), cos(a - NICHE_ANGLE_AT(i))));
+    if (d < (NICHE_HALF_AT(i) + 1.5) / R_IN) return true;
   }
   return false;
 }
@@ -1544,7 +1628,7 @@ float oculusSunGate(vec3 p) {
 float softShadow(vec3 ro, vec3 rd, float tmin, float tmax, float k) {
   float result = 1.0;
   float t = tmin;
-  for (int i = 0; i < 38; i++) {
+  for (int i = 0; i < SHADOW_STEPS; i++) {
     vec3 p = ro + rd * t;
     float h = mapShadow(p);
     if (h < 0.0018) return 0.0;
@@ -1585,7 +1669,7 @@ vec3 calcNormal(vec3 p, float t) {
 vec3 beamEmission(vec3 ro, vec3 rd, float tmax, float insideCamera) {
   if (insideCamera < 0.5) return vec3(0.0);
 
-  const int samples = 14;
+  const int samples = BEAM_SAMPLES;
   float travel = min(tmax, 58.0);
   float dt = travel / float(samples);
   vec3 acc = vec3(0.0);
@@ -1618,7 +1702,7 @@ void traceScene(vec3 ro, vec3 rd, out float tHit, out bool hit) {
   float t = 0.02;
   const float maxDist = 220.0;
 
-  for (int i = 0; i < 220; i++) {
+  for (int i = 0; i < TRACE_STEPS; i++) {
     vec3 p = ro + rd * t;
     float d = mapScene(p);
     float eps = 0.0008 + t * 0.00024;
@@ -1938,7 +2022,7 @@ void main() {
   }
 
   // very gentle exposure lift for the interior to preserve the shadow detail
-  if (any(isnan(color)) || any(isinf(color))) {
+  if (brokenColor(color)) {
     color = vec3(0.22, 0.20, 0.17);
   }
   fragColor = vec4(clamp(color, 0.0, 120.0), 1.0);

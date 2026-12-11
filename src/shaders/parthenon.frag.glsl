@@ -60,6 +60,18 @@ const vec3 BRONZE = vec3(0.085, 0.065, 0.040);
 const vec3 PAINT_BLUE = vec3(0.045, 0.105, 0.235);
 const vec3 PAINT_RED = vec3(0.235, 0.058, 0.038);
 
+// Loop budgets. The reduced profile is only used when the full shader fails to
+// link on a constrained driver.
+#ifdef SHADER_LOW
+#define TRACE_STEPS 120
+#define SHADOW_STEPS 12
+#define FBM_OCTAVES 3
+#else
+#define TRACE_STEPS 330
+#define SHADOW_STEPS 32
+#define FBM_OCTAVES 5
+#endif
+
 // -----------------------------------------------------------------------------
 // Distance helpers
 // -----------------------------------------------------------------------------
@@ -97,13 +109,19 @@ float vnoise(vec3 x) {
 float fbm(vec3 p, int octaves) {
   float value = 0.0;
   float amplitude = 0.5;
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < FBM_OCTAVES; i++) {
     if (i >= octaves) break;
     value += amplitude * vnoise(p);
     p = p * 2.03 + vec3(11.4, 3.1, 7.7);
     amplitude *= 0.5;
   }
   return value;
+}
+
+// GLSL ES 1.00 has no isnan/isinf, so test for both explicitly.
+bool brokenColor(vec3 c) {
+  return !(c.x == c.x && c.y == c.y && c.z == c.z) ||
+         max(abs(c.x), max(abs(c.y), abs(c.z))) > 1.0e20;
 }
 
 float detailHeight(vec3 p, float frequency) {
@@ -1108,7 +1126,7 @@ float metopeRelief(vec3 p, vec3 n) {
 float softShadow(vec3 ro, vec3 rd, float tmin, float tmax, float k) {
   float result = 1.0;
   float t = tmin;
-  for (int i = 0; i < 32; i++) {
+  for (int i = 0; i < SHADOW_STEPS; i++) {
     vec3 p = ro + rd * t;
     float h = mapShadow(p);
     if (h < 0.0018) return 0.0;
@@ -1577,7 +1595,7 @@ void traceScene(vec3 ro, vec3 rd, out float tHit, out bool hit) {
   float t = 0.02;
   const float maxDist = 240.0;
 
-  for (int i = 0; i < 330; i++) {
+  for (int i = 0; i < TRACE_STEPS; i++) {
     vec3 p = ro + rd * t;
     float d = mapScene(p);
     float eps = 0.0009 + t * 0.00026;
@@ -1618,6 +1636,6 @@ void main() {
     color = skyColor(rd);
   }
 
-  if (any(isnan(color)) || any(isinf(color))) color = vec3(0.20, 0.19, 0.16);
+  if (brokenColor(color)) color = vec3(0.20, 0.19, 0.16);
   fragColor = vec4(clamp(color, 0.0, 120.0), 1.0);
 }

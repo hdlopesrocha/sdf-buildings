@@ -21,6 +21,7 @@ const loading = ref(true)
 const error = ref('')
 const activeScene = ref(initialSceneId)
 const activeView = ref(initialView)
+const webglLabel = ref('WebGL')
 const freeView = ref(false)
 const infoOpen = ref(false)
 const qualityOpen = ref(false)
@@ -73,6 +74,7 @@ onMounted(async () => {
 
   try {
     renderer.value = new PantheonRenderer(canvas.value, {
+      scene: activeScene.value,
       onReady: () => {
         const minimum = prefersReducedMotion ? 80 : 650
         const remaining = Math.max(0, minimum - (performance.now() - startedAt))
@@ -90,6 +92,7 @@ onMounted(async () => {
       },
     })
 
+    webglLabel.value = `WebGL ${renderer.value.webglVersion}`
     renderer.value.setScene(activeScene.value)
     renderer.value.setView(viewById.value[activeView.value] || views.value[0], true)
     renderer.value.setSun(sunValue.value)
@@ -115,16 +118,21 @@ function selectScene(id) {
   infoOpen.value = false
   qualityOpen.value = false
   wipeTimerA = window.setTimeout(() => {
-    activeScene.value = id
-    document.title = `${next.name} — An SDF Study`
-    const view = next.views.find((entry) => entry.id === next.defaultView) || next.views[0]
-    activeView.value = view.id
-    renderer.value.setScene(id)
-    renderer.value.setView(view, true)
-    freeView.value = false
-    wipeTimerB = window.setTimeout(() => {
+    try {
+      renderer.value.setScene(id)
+      const view = next.views.find((entry) => entry.id === next.defaultView) || next.views[0]
+      renderer.value.setView(view, true)
+      activeScene.value = id
+      activeView.value = view.id
+      document.title = `${next.name} — An SDF Study`
+      freeView.value = false
+      wipeTimerB = window.setTimeout(() => {
+        wiping.value = false
+      }, 120)
+    } catch (caught) {
+      error.value = caught instanceof Error ? caught.message : String(caught)
       wiping.value = false
-    }, 120)
+    }
   }, 210)
 }
 
@@ -273,7 +281,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       <div class="top-tools">
         <div class="render-badge">
           <span class="pulse-dot"></span>
-          <span>WebGL2</span>
+          <span>{{ webglLabel }}</span>
           <span class="badge-divider"></span>
           <span>SDF</span>
         </div>
@@ -441,7 +449,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           <p>{{ loadingLine }}</p>
         </div>
         <div class="loading-corner loading-corner-left">SDF / {{ sceneMeta.scaleLabel }}</div>
-        <div class="loading-corner loading-corner-right">WEBGL2</div>
+        <div class="loading-corner loading-corner-right">{{ webglLabel.toUpperCase() }}</div>
       </div>
     </transition>
 
@@ -452,7 +460,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         <div class="error-inner">
           <span class="loading-eyebrow">UNABLE TO RENDER</span>
           <h1>The light did not enter.</h1>
-          <p>This model needs WebGL2 and hardware acceleration. Try a current Chrome, Edge, Firefox or Safari build with acceleration enabled.</p>
+          <p>This model needs WebGL and hardware acceleration. Try a current Chrome, Edge, Firefox or Safari build with acceleration enabled.</p>
           <pre>{{ error }}</pre>
         </div>
       </div>

@@ -5,6 +5,7 @@ import accumulateFragmentSource from '../shaders/accumulate.frag.glsl?raw'
 import brightFragmentSource from '../shaders/bright.frag.glsl?raw'
 import bloomFragmentSource from '../shaders/bloom.frag.glsl?raw'
 import postFragmentSource from '../shaders/post.frag.glsl?raw'
+import { prepareShaderSource } from './shaderSource'
 
 const MAX_SAMPLES = 24
 const MAX_PIXELS = 2_100_000
@@ -20,33 +21,96 @@ export const QUALITY_LEVELS = {
   fine: { label: 'Fine', scale: 0.9 },
 }
 
-function compileShader(gl, type, source) {
+function gpuDetails(gl) {
+  const value = (name) => {
+    try {
+      return gl.getParameter(gl[name])
+    } catch {
+      return 'unknown'
+    }
+  }
+  return [
+    `renderer: ${value('RENDERER')}`,
+    `version: ${value('VERSION')}`,
+    `limits: fragment uniforms ${value('MAX_FRAGMENT_UNIFORM_VECTORS')}, varying vectors ${value('MAX_VARYING_VECTORS')}, texture units ${value('MAX_TEXTURE_IMAGE_UNITS')}`,
+  ].join('\n')
+}
+
+function compileShader(gl, type, source, isWebGL2, profile) {
+  const stage = type === gl.FRAGMENT_SHADER ? 'fragment' : 'vertex'
+  const prepared = prepareShaderSource(source, { isWebGL2, stage, profile })
   const shader = gl.createShader(type)
-  gl.shaderSource(shader, source)
+  if (!shader) throw new Error(`Could not create a ${stage} shader.`)
+  gl.shaderSource(shader, prepared)
   gl.compileShader(shader)
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(shader)
+    const log = gl.getShaderInfoLog(shader) || '(empty)'
     gl.deleteShader(shader)
-    throw new Error(`Shader compilation failed:\n${log}`)
+    throw new Error(`${stage} shader compilation failed:\n${log}`)
   }
   return shader
 }
 
-function createProgram(gl, vertexSource, fragmentSource) {
-  const vertex = compileShader(gl, gl.VERTEX_SHADER, vertexSource)
-  const fragment = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource)
+function buildProgram(gl, vertexSource, fragmentSource, isWebGL2, profile, label) {
+  const vertex = compileShader(gl, gl.VERTEX_SHADER, vertexSource, isWebGL2, profile)
+  const fragment = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource, isWebGL2, profile)
   const program = gl.createProgram()
+  if (!program) {
+    gl.deleteShader(vertex)
+    gl.deleteShader(fragment)
+    throw new Error(`Could not create the ${label} program.`)
+  }
   gl.attachShader(program, vertex)
   gl.attachShader(program, fragment)
+  // GLSL ES 1.00 has no layout qualifiers, so pin the full-screen attribute.
+  gl.bindAttribLocation(program, 0, 'aPosition')
   gl.linkProgram(program)
+
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const linkLog = gl.getProgramInfoLog(program) || '(empty)'
+    const vertexLog = gl.getShaderInfoLog(vertex) || '(empty)'
+    const fragmentLog = gl.getShaderInfoLog(fragment) || '(empty)'
+    const glError = gl.getError()
+    const profileName = profile ? ` - ${profile} profile` : ''
+    const details = [
+      `Program link failed: ${label} (WebGL ${isWebGL2 ? 2 : 1}${profileName})`,
+      `link log: ${linkLog}`,
+      `vertex log: ${vertexLog}`,
+      `fragment log: ${fragmentLog}`,
+      `gl error: 0x${glError.toString(16)}`,
+      `context lost: ${gl.isContextLost()}`,
+      gpuDetails(gl),
+    ].join('\n')
+    console.error(details)
+    gl.deleteShader(vertex)
+    gl.deleteShader(fragment)
+    gl.deleteProgram(program)
+    const error = new Error(details)
+    error.linkFailure = true
+    throw error
+  }
+
   gl.deleteShader(vertex)
   gl.deleteShader(fragment)
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const log = gl.getProgramInfoLog(program)
-    gl.deleteProgram(program)
-    throw new Error(`Program link failed:\n${log}`)
-  }
   return program
+}
+
+function createProgram(gl, vertexSource, fragmentSource, isWebGL2, label) {
+  try {
+    return buildProgram(gl, vertexSource, fragmentSource, isWebGL2, 'full', label)
+  } catch (error) {
+    if (gl.isContextLost()) throw error
+    console.warn(`[renderer] ${label}: full shader profile failed; retrying the reduced profile.`, error.message)
+    try {
+      return buildProgram(gl, vertexSource, fragmentSource, isWebGL2, 'low', label)
+    } catch (lowError) {
+      const combined = new Error(
+        `${error.message}\n\nReduced shader profile also failed:\n${lowError.message}`
+      )
+      combined.linkFailure = true
+      throw combined
+    }
+  }
 }
 
 function makeUniformCache(gl, program) {
@@ -109,7 +173,7 @@ export class PantheonRenderer {
   constructor(canvas, options = {}) {
     this.canvas = canvas
     this.options = options
-    this.gl = canvas.getContext('webgl2', {
+    const contextAttributes = {
       alpha: false,
       antialias: false,
       depth: false,
@@ -117,13 +181,34 @@ export class PantheonRenderer {
       desynchronized: true,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
-    })
-
-    if (!this.gl) {
-      throw new Error('WebGL2 is not available in this browser. The Pantheon needs WebGL2 to render its signed distance field.')
     }
 
-    this.gl.getExtension('OES_texture_float_linear')
+    this.gl = canvas.getContext('webgl2', contextAttributes)
+    this.isWebGL2 = Boolean(this.gl)
+    if (!this.gl) {
+      this.gl =
+        canvas.getContext('webgl', contextAttributes) ||
+        canvas.getContext('experimental-webgl', contextAttributes)
+      this.isWebGL2 = false
+    }
+
+    if (!this.gl) {
+      throw new Error('WebGL is not available in this browser. The monument needs WebGL 1 or 2 to render its signed distance field.')
+    }
+
+    this.webglVersion = this.isWebGL2 ? 2 : 1
+    this.maxTextureSize = this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE)
+
+    if (!this.isWebGL2) {
+      if (!this.gl.getExtension('OES_standard_derivatives')) {
+        throw new Error('This WebGL1 device does not support OES_standard_derivatives, which is required for the procedural anti-aliasing in the shader.')
+      }
+      const highp = this.gl.getShaderPrecisionFormat(this.gl.FRAGMENT_SHADER, this.gl.HIGH_FLOAT)
+      if (!highp || highp.precision === 0) {
+        throw new Error('This WebGL1 device does not support high precision fragment shaders, which the signed distance field requires.')
+      }
+    }
+
     this.anisotropy = null
     const anisotropyExtension = this.gl.getExtension('EXT_texture_filter_anisotropic')
     if (anisotropyExtension) {
@@ -132,12 +217,9 @@ export class PantheonRenderer {
         max: this.gl.getParameter(anisotropyExtension.MAX_TEXTURE_MAX_ANISOTROPY_EXT),
       }
     }
-    this.hasHdr = Boolean(
-      this.gl.getExtension('EXT_color_buffer_float') ||
-      this.gl.getExtension('EXT_color_buffer_half_float')
-    )
+    this.hdrFormat = this._detectHdrFormat()
 
-    this.sceneKey = 'pantheon'
+    this.sceneKey = options.scene && SCENE_SHADERS[options.scene] ? options.scene : 'pantheon'
     this.qualityKey = 'balanced'
     this.qualityScale = QUALITY_LEVELS[this.qualityKey].scale
     this.exposure = 1.0
@@ -179,6 +261,23 @@ export class PantheonRenderer {
     this._startLoop()
   }
 
+  _detectHdrFormat() {
+    const gl = this.gl
+    if (this.isWebGL2) {
+      const renderable =
+        gl.getExtension('EXT_color_buffer_float') ||
+        gl.getExtension('EXT_color_buffer_half_float')
+      if (!renderable) return null
+      return { internalFormat: gl.RGBA16F, format: gl.RGBA, type: gl.HALF_FLOAT }
+    }
+
+    const halfFloat = gl.getExtension('OES_texture_half_float')
+    const renderable = gl.getExtension('EXT_color_buffer_half_float')
+    const linear = gl.getExtension('OES_texture_half_float_linear')
+    if (!halfFloat || !renderable || !linear) return null
+    return { internalFormat: gl.RGBA, format: gl.RGBA, type: halfFloat.HALF_FLOAT_OES }
+  }
+
   _createResources() {
     const gl = this.gl
     gl.disable(gl.DEPTH_TEST)
@@ -187,32 +286,27 @@ export class PantheonRenderer {
 
     this.scenePrograms = {}
     this.sceneUniforms = {}
-    for (const [key, source] of Object.entries(SCENE_SHADERS)) {
-      const program = createProgram(gl, fullscreenVertexSource, source)
-      this.scenePrograms[key] = program
-      this.sceneUniforms[key] = makeUniformCache(gl, program)
-    }
+    this._ensureSceneProgram(this.sceneKey)
     this.sceneProgram = this.scenePrograms[this.sceneKey]
     this.sceneUniform = this.sceneUniforms[this.sceneKey]
 
-    this.accumulateProgram = createProgram(gl, fullscreenVertexSource, accumulateFragmentSource)
-    this.brightProgram = createProgram(gl, fullscreenVertexSource, brightFragmentSource)
-    this.bloomProgram = createProgram(gl, fullscreenVertexSource, bloomFragmentSource)
-    this.postProgram = createProgram(gl, fullscreenVertexSource, postFragmentSource)
+    this.accumulateProgram = createProgram(gl, fullscreenVertexSource, accumulateFragmentSource, this.isWebGL2, 'accumulate')
+    this.brightProgram = createProgram(gl, fullscreenVertexSource, brightFragmentSource, this.isWebGL2, 'bright pass')
+    this.bloomProgram = createProgram(gl, fullscreenVertexSource, bloomFragmentSource, this.isWebGL2, 'bloom')
+    this.postProgram = createProgram(gl, fullscreenVertexSource, postFragmentSource, this.isWebGL2, 'post')
 
     this.accumulateUniform = makeUniformCache(gl, this.accumulateProgram)
     this.brightUniform = makeUniformCache(gl, this.brightProgram)
     this.bloomUniform = makeUniformCache(gl, this.bloomProgram)
     this.postUniform = makeUniformCache(gl, this.postProgram)
 
-    this.vao = gl.createVertexArray()
-    gl.bindVertexArray(this.vao)
-    const buffer = gl.createBuffer()
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+    // A single oversized triangle. WebGL1 has no core VAO, and one buffer is
+    // all this renderer needs, so keep the attribute state bound globally.
+    this.positionBuffer = gl.createBuffer()
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.positionBuffer)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
     gl.enableVertexAttribArray(0)
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
-    gl.bindVertexArray(null)
 
     this.inscriptionTexture = this._createInscriptionTexture()
 
@@ -223,10 +317,16 @@ export class PantheonRenderer {
   _createInscriptionTexture() {
     const gl = this.gl
     const canvas = document.createElement('canvas')
-    canvas.width = 4096
-    canvas.height = 1024
+    // Keep the inscription power-of-two so mipmapping also works on WebGL1.
+    const maxSize = Math.max(64, Math.min(4096, this.maxTextureSize))
+    const width = 2 ** Math.floor(Math.log2(maxSize))
+    const height = Math.max(1, Math.floor(width / 4))
+    canvas.width = width
+    canvas.height = height
     const ctx = canvas.getContext('2d')
-    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    const layoutScale = width / 4096
+    ctx.setTransform(layoutScale, 0, 0, layoutScale, 0, 0)
+    ctx.clearRect(0, 0, 4096, 1024)
 
     const drawTracked = (text, y, fontSize, tracking, alpha) => {
       const chars = [...text]
@@ -239,7 +339,7 @@ export class PantheonRenderer {
         return { widths, total }
       }
       let { widths, total } = measure()
-      const maxWidth = canvas.width - 160
+      const maxWidth = 4096 - 160
       if (total > maxWidth) {
         const factor = maxWidth / total
         resolvedSize *= factor
@@ -248,7 +348,7 @@ export class PantheonRenderer {
       }
       ctx.textBaseline = 'middle'
       ctx.fillStyle = `rgba(35, 23, 12, ${alpha})`
-      let x = canvas.width / 2 - total / 2
+      let x = 4096 / 2 - total / 2
       chars.forEach((char, index) => {
         ctx.fillText(char, x, y)
         x += widths[index] + resolvedTracking
@@ -283,10 +383,11 @@ export class PantheonRenderer {
     const gl = this.gl
     const texture = gl.createTexture()
     gl.bindTexture(gl.TEXTURE_2D, texture)
-    if (this.hasHdr) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, width, height, 0, gl.RGBA, gl.HALF_FLOAT, null)
+    if (this.hdrFormat) {
+      const { internalFormat, format, type } = this.hdrFormat
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, width, height, 0, format, type, null)
     } else {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
     }
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
@@ -306,9 +407,9 @@ export class PantheonRenderer {
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
       gl.deleteFramebuffer(framebuffer)
       gl.deleteTexture(texture)
-      if (this.hasHdr) {
+      if (this.hdrFormat) {
         // Some drivers advertise half-float render targets but refuse RGBA16F.
-        this.hasHdr = false
+        this.hdrFormat = null
         return this._createTarget(width, height)
       }
       throw new Error('Could not create a complete WebGL render target.')
@@ -365,6 +466,14 @@ export class PantheonRenderer {
       height = Math.floor(height * factor)
     }
 
+    // WebGL1 devices can have a much smaller maximum texture size.
+    const textureLimit = this.maxTextureSize || 4096
+    const oversize = Math.max(width / textureLimit, height / textureLimit, 1)
+    if (oversize > 1) {
+      width = Math.max(1, Math.floor(width / oversize))
+      height = Math.max(1, Math.floor(height / oversize))
+    }
+
     if (width === this.width && height === this.height && this.renderTargets) return
 
     this.width = width
@@ -378,10 +487,27 @@ export class PantheonRenderer {
     this._markDirty(true)
   }
 
+  _ensureSceneProgram(key) {
+    if (this.scenePrograms[key]) return this.scenePrograms[key]
+    const source = SCENE_SHADERS[key]
+    if (!source) throw new Error(`Unknown scene "${key}".`)
+    const program = createProgram(
+      this.gl,
+      fullscreenVertexSource,
+      source,
+      this.isWebGL2,
+      `${key} scene`
+    )
+    this.scenePrograms[key] = program
+    this.sceneUniforms[key] = makeUniformCache(this.gl, program)
+    return program
+  }
+
   setScene(key) {
-    if (!this.scenePrograms?.[key] || key === this.sceneKey) return
+    if (!SCENE_SHADERS[key] || key === this.sceneKey) return
+    const program = this._ensureSceneProgram(key)
     this.sceneKey = key
-    this.sceneProgram = this.scenePrograms[key]
+    this.sceneProgram = program
     this.sceneUniform = this.sceneUniforms[key]
     this._markDirty(true)
   }
@@ -571,7 +697,6 @@ export class PantheonRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.renderTargets.scene.framebuffer)
     gl.viewport(0, 0, this.width, this.height)
     gl.useProgram(this.sceneProgram)
-    gl.bindVertexArray(this.vao)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, this.inscriptionTexture)
     gl.uniform1i(this.sceneUniform('uInscription'), 0)
@@ -657,7 +782,6 @@ export class PantheonRenderer {
     gl.uniform1f(this.postUniform('uInside'), this._isInteriorView() ? 1 : 0)
     gl.uniform1f(this.postUniform('uLetterbox'), 0)
     gl.drawArrays(gl.TRIANGLES, 0, 3)
-    gl.bindVertexArray(null)
 
     this.resetAccum = false
     this.sample = reset ? 1 : this.sample + 1
@@ -862,6 +986,6 @@ export class PantheonRenderer {
     gl.deleteProgram(this.brightProgram)
     gl.deleteProgram(this.bloomProgram)
     gl.deleteProgram(this.postProgram)
-    gl.deleteVertexArray(this.vao)
+    gl.deleteBuffer(this.positionBuffer)
   }
 }

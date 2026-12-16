@@ -41,8 +41,15 @@ const views = computed(() => sceneMeta.value.views)
 const viewById = computed(() => Object.fromEntries(views.value.map((view) => [view.id, view])))
 const currentView = computed(() => (activeView.value ? viewById.value[activeView.value] : null))
 const sceneInfo = computed(() => sceneMeta.value.info)
-const loadingEyebrow = computed(() => (activeScene.value === 'parthenon' ? 'ATHENS · 447 BC' : 'ROMA · AD CXXVI'))
-const loadingLine = computed(() => (activeScene.value === 'parthenon' ? 'Composing the Doric order' : 'Composing the coffered vault'))
+const loadingEyebrow = computed(() => {
+  if (sceneMeta.value.loadingEyebrow) return sceneMeta.value.loadingEyebrow
+  return activeScene.value === 'parthenon' ? 'ATHENS · 447 BC' : 'ROMA · AD CXXVI'
+})
+const loadingLine = computed(() => {
+  if (sceneMeta.value.loadingLine) return sceneMeta.value.loadingLine
+  return activeScene.value === 'parthenon' ? 'Composing the Doric order' : 'Composing the coffered vault'
+})
+const canvasLabel = computed(() => sceneMeta.value.ariaLabel || `Real-time ray-marched model of the ${sceneMeta.value.name}`)
 const locationLabel = computed(() => {
   if (!currentView.value) return 'FREE VIEW'
   return currentView.value.interior ? 'INTERIOR' : 'EXTERIOR'
@@ -119,8 +126,14 @@ function selectScene(id) {
     document.title = `${next.name} — An SDF Study`
     const view = next.views.find((entry) => entry.id === next.defaultView) || next.views[0]
     activeView.value = view.id
-    renderer.value.setScene(id)
-    renderer.value.setView(view, true)
+    try {
+      renderer.value.setScene(id)
+      renderer.value.setView(view, true)
+    } catch (caught) {
+      error.value = caught instanceof Error ? caught.message : String(caught)
+      wiping.value = false
+      return
+    }
     freeView.value = false
     wipeTimerB = window.setTimeout(() => {
       wiping.value = false
@@ -231,7 +244,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       'is-loading': loading,
     }"
   >
-    <canvas ref="canvas" class="canvas" aria-label="Real-time ray-marched model of the Pantheon in Rome"></canvas>
+    <canvas ref="canvas" class="canvas" :aria-label="canvasLabel"></canvas>
 
     <div class="cinematic-falloff" aria-hidden="true"></div>
     <div class="grain" aria-hidden="true"></div>
@@ -264,7 +277,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               :aria-selected="activeScene === scene.id"
               @click="selectScene(scene.id)"
             >
-              {{ scene.name }}
+              {{ scene.tab || scene.name }}
             </button>
           </template>
         </div>

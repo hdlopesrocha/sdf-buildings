@@ -1,6 +1,7 @@
 import fullscreenVertexSource from '../shaders/fullscreen.vert.glsl?raw'
 import pantheonFragmentSource from '../shaders/pantheon.frag.glsl?raw'
 import parthenonFragmentSource from '../shaders/parthenon.frag.glsl?raw'
+import babelFragmentSource from '../shaders/babel.frag.glsl?raw'
 import accumulateFragmentSource from '../shaders/accumulate.frag.glsl?raw'
 import brightFragmentSource from '../shaders/bright.frag.glsl?raw'
 import bloomFragmentSource from '../shaders/bloom.frag.glsl?raw'
@@ -12,6 +13,7 @@ const WORLD_UP = [0, 1, 0]
 const SCENE_SHADERS = {
   pantheon: pantheonFragmentSource,
   parthenon: parthenonFragmentSource,
+  babel: babelFragmentSource,
 }
 
 export const QUALITY_LEVELS = {
@@ -137,7 +139,7 @@ export class PantheonRenderer {
       this.gl.getExtension('EXT_color_buffer_half_float')
     )
 
-    this.sceneKey = 'pantheon'
+    this.sceneKey = null
     this.qualityKey = 'balanced'
     this.qualityScale = QUALITY_LEVELS[this.qualityKey].scale
     this.exposure = 1.0
@@ -185,15 +187,11 @@ export class PantheonRenderer {
     gl.disable(gl.CULL_FACE)
     gl.disable(gl.BLEND)
 
-    this.scenePrograms = {}
-    this.sceneUniforms = {}
-    for (const [key, source] of Object.entries(SCENE_SHADERS)) {
-      const program = createProgram(gl, fullscreenVertexSource, source)
-      this.scenePrograms[key] = program
-      this.sceneUniforms[key] = makeUniformCache(gl, program)
-    }
-    this.sceneProgram = this.scenePrograms[this.sceneKey]
-    this.sceneUniform = this.sceneUniforms[this.sceneKey]
+    // Scene shaders are large, so only the active scene is kept on the GPU.
+    // Compiling lazily in setScene keeps startup quick and avoids holding
+    // three heavyweight ray-marching programs in driver memory at once.
+    this.sceneProgram = null
+    this.sceneUniform = null
 
     this.accumulateProgram = createProgram(gl, fullscreenVertexSource, accumulateFragmentSource)
     this.brightProgram = createProgram(gl, fullscreenVertexSource, brightFragmentSource)
@@ -215,9 +213,6 @@ export class PantheonRenderer {
     gl.bindVertexArray(null)
 
     this.inscriptionTexture = this._createInscriptionTexture()
-
-    gl.useProgram(this.sceneProgram)
-    gl.uniform1i(this.sceneUniform('uInscription'), 0)
   }
 
   _createInscriptionTexture() {
@@ -379,10 +374,20 @@ export class PantheonRenderer {
   }
 
   setScene(key) {
-    if (!this.scenePrograms?.[key] || key === this.sceneKey) return
+    const source = SCENE_SHADERS[key]
+    if (!source || (key === this.sceneKey && this.sceneProgram)) return
+    const gl = this.gl
+    if (this.sceneProgram) {
+      gl.deleteProgram(this.sceneProgram)
+      this.sceneProgram = null
+      this.sceneUniform = null
+    }
+    const program = createProgram(gl, fullscreenVertexSource, source)
     this.sceneKey = key
-    this.sceneProgram = this.scenePrograms[key]
-    this.sceneUniform = this.sceneUniforms[key]
+    this.sceneProgram = program
+    this.sceneUniform = makeUniformCache(gl, program)
+    gl.useProgram(program)
+    gl.uniform1i(this.sceneUniform('uInscription'), 0)
     this._markDirty(true)
   }
 
@@ -453,7 +458,7 @@ export class PantheonRenderer {
       lowSun,
     }
 
-    this.isInteriorView = closestPortal(this.eye)
+    this.isInteriorView = this._isInteriorView()
     this._markDirty(true)
   }
 
@@ -498,9 +503,10 @@ export class PantheonRenderer {
     forwardInput /= length
     strafeInput /= length
 
-    const interior = closestPortal(this.eye)
+    const interior = this._isInteriorView()
     const sprint = this.keys.has('shift') ? 2.15 : 1.0
-    const step = (interior ? 4.8 : 9.0) * sprint * dt
+    const speed = this.sceneKey === 'babel' ? 6.5 : 9.0
+    const step = (interior ? 4.8 : speed) * sprint * dt
     const forward = [Math.sin(this.yaw), 0, Math.cos(this.yaw)]
     // Screen-right in this basis, keeping WASD on the ground plane.
     const right = [-Math.cos(this.yaw), 0, Math.sin(this.yaw)]
@@ -547,11 +553,12 @@ export class PantheonRenderer {
       const [x, y, z] = this.eye
       return Math.abs(x) < 6 && z < -18 && z > -40 && y < 8
     }
+    if (this.sceneKey === 'babel') return false
     return closestPortal(this.eye)
   }
 
   _draw(now) {
-    if (!this.renderTargets) return
+    if (!this.renderTargets || !this.sceneProgram) return
     const gl = this.gl
     const reset = this.resetAccum
     if (reset) this.sample = 0
@@ -857,7 +864,7 @@ export class PantheonRenderer {
     this._disposeTargets()
     const gl = this.gl
     gl.deleteTexture(this.inscriptionTexture)
-    for (const program of Object.values(this.scenePrograms || {})) gl.deleteProgram(program)
+    if (this.sceneProgram) gl.deleteProgram(this.sceneProgram)
     gl.deleteProgram(this.accumulateProgram)
     gl.deleteProgram(this.brightProgram)
     gl.deleteProgram(this.bloomProgram)

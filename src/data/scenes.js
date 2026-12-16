@@ -1,5 +1,6 @@
 import { VIEWS as PANTHEON_VIEWS } from './views'
 import { PARTHENON_VIEWS } from './parthenonViews'
+import { BABEL_VIEWS } from './babelViews'
 
 export const SCENES = {
   pantheon: {
@@ -66,6 +67,43 @@ export const SCENES = {
       footnote: 'An interpretive reconstruction of the temple as it stood when newly completed, before the loss of its roof, sculpture and painted decoration. The carving is suggested procedurally from the surviving evidence and the Parthenon’s recorded proportions.',
       actionLabel: 'Enter the cella',
       actionView: 'cella',
+    },
+  },
+  babel: {
+    id: 'babel',
+    name: 'Tower of Babel',
+    tab: 'Babel',
+    year: 'c. 600 BC',
+    scaleLabel: '108 M',
+    eyebrow: ['SHINAR', 'MESOPOTAMIA'],
+    subtitle: 'A ziggurat of baked brick raised to the heavens.',
+    defaultView: 'approach',
+    loadingEyebrow: 'SHINAR · c. 600 BC',
+    loadingLine: 'Raising the baked-brick tiers',
+    ariaLabel: 'Real-time ray-marched model of a tower of Babel on the Mesopotamian plain',
+    views: BABEL_VIEWS,
+    info: {
+      heading: ['A tower,', 'raised to heaven.'],
+      intro: 'An interpretive reconstruction of the Tower of Babel, drawing on the great ziggurats of Mesopotamia — above all Etemenanki at Babylon — and on the spiral towers of later legend. Ten battered stages of baked brick climb 108 metres above the alluvial plain, wrapped by an arcaded processional ramp.',
+      dimensions: [
+        { label: 'Summit', value: '108', unit: 'm' },
+        { label: 'Base diameter', value: '76.4', unit: 'm' },
+        { label: 'Tower stages', value: '10' },
+        { label: 'Ramp gradient', value: '≈ 1 : 19' },
+        { label: 'Gatehouse', value: '25 × 17', unit: 'm' },
+        { label: 'Podium', value: '92', unit: 'm' },
+      ],
+      facts: [
+        ['Masonry', 'Sun-dried and kiln-fired brick with bitumen damp courses and lime mortar'],
+        ['Ramp', 'A continuous helical ascent of ten turns, carried on arched brick spandrels'],
+        ['Glazing', 'Lapis-blue, turquoise and cream glazed brick with gilt rosettes and lions'],
+        ['Summit', 'A blue-glazed shrine with four gilded spires and a timber hoist'],
+        ['Setting', 'Irrigated fields, date palms, a mudbrick city and a canal crossed by a three-arch bridge'],
+        ['Scale', '108 m to the finials — roughly the height of a thirty-storey tower'],
+      ],
+      footnote: 'An interpretive reconstruction rather than a record of a lost building: no trace of the biblical tower survives. Its massing follows the measurable form of Mesopotamian ziggurats such as Etemenanki and Ur, while the helical ramp and summit shrine take their cue from later reconstructions. All brickwork, glazing, landscape and weather are drawn procedurally with signed distance fields.',
+      actionLabel: 'Enter the gate',
+      actionView: 'gate',
     },
   },
 }

@@ -2,6 +2,8 @@ import fullscreenVertexSource from '../shaders/fullscreen.vert.glsl?raw'
 import pantheonFragmentSource from '../shaders/pantheon.frag.glsl?raw'
 import parthenonFragmentSource from '../shaders/parthenon.frag.glsl?raw'
 import babelFragmentSource from '../shaders/babel.frag.glsl?raw'
+import pharosFragmentSource from '../shaders/pharos.frag.glsl?raw'
+import eiffelFragmentSource from '../shaders/eiffel.frag.glsl?raw'
 import accumulateFragmentSource from '../shaders/accumulate.frag.glsl?raw'
 import brightFragmentSource from '../shaders/bright.frag.glsl?raw'
 import bloomFragmentSource from '../shaders/bloom.frag.glsl?raw'
@@ -14,6 +16,14 @@ const SCENE_SHADERS = {
   pantheon: pantheonFragmentSource,
   parthenon: parthenonFragmentSource,
   babel: babelFragmentSource,
+  pharos: pharosFragmentSource,
+  eiffel: eiffelFragmentSource,
+}
+
+const SCENE_SPEED = {
+  babel: 6.5,
+  pharos: 12,
+  eiffel: 42,
 }
 
 export const QUALITY_LEVELS = {
@@ -505,7 +515,7 @@ export class PantheonRenderer {
 
     const interior = this._isInteriorView()
     const sprint = this.keys.has('shift') ? 2.15 : 1.0
-    const speed = this.sceneKey === 'babel' ? 6.5 : 9.0
+    const speed = SCENE_SPEED[this.sceneKey] ?? 9.0
     const step = (interior ? 4.8 : speed) * sprint * dt
     const forward = [Math.sin(this.yaw), 0, Math.cos(this.yaw)]
     // Screen-right in this basis, keeping WASD on the ground plane.
@@ -553,7 +563,7 @@ export class PantheonRenderer {
       const [x, y, z] = this.eye
       return Math.abs(x) < 6 && z < -18 && z > -40 && y < 8
     }
-    if (this.sceneKey === 'babel') return false
+    if (this.sceneKey === 'babel' || this.sceneKey === 'pharos' || this.sceneKey === 'eiffel') return false
     return closestPortal(this.eye)
   }
 

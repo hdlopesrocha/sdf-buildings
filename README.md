@@ -49,6 +49,8 @@ Eiffel Tower views: `approach`, `seine`, `base`, `first`, `second`, `summit`, `c
 
 The exterior is a stepped lead-sheathed dome over a brick-and-stone drum. The paving is a noise-driven set of worn basalt sampietrini. Stone relief is added through procedural normal perturbations rather than texture maps.
 
+The monument now stands in a procedural Piazza della Rotonda: sampietrini paving with travertine kerbs and sidewalks, an obelisk raised on a stepped fountain with sculpted dolphins and rippling water, café tables under striped umbrellas, and surrounding Roman palazzi with terracotta roofs, chimneys, shuttered windows, shopfronts and awnings. A warm, clouded Roman sky, distant hazy rooftops and softer exterior bounce lighting complete the square.
+
 ### The Parthenon
 
 The second scene reconstructs the Parthenon as a completed, painted Doric temple on the Acropolis:
@@ -61,6 +63,9 @@ The second scene reconstructs the Parthenon as a completed, painted Doric temple
 - The Panathenaic Ionic frieze around the cella and the two-storey interior order
 - The chryselephantine Athena Parthenos: belted peplos with overfold and fluted drapery, ivory face and limbs, gilded aegis, Attic helmet with crest and sphinx, Nike in the extended right hand, shield with relief rings, spear, serpent and gilded plinth
 - The east and west doors, pronaos, opisthodomos, cella and west chamber
+- An Acropolis setting: a limestone plateau with rocky cliffs and grassy patches, the Propylaea gateway, the Erechtheion with its north and east porches and caryatid porch, and the small Temple of Athena Nike on its bastion
+- Scattered olive trees with gnarled trunks and clustered canopies, plus a gridded city plain of terracotta-roofed houses and pale walls far below the plateau
+- Layered mountain ridges fading into warm haze, with a richer procedural sky of sunlit clouds and a softer exterior bounce light
 
 The reconstruction is deliberately interpretive: the surviving sculpture is fragmentary, so the figures and painted decoration are procedural interpretations based on the temple’s recorded proportions, order and sculptural programme. Figure poses, drapery, armour and attributes follow the descriptions of Pausanias, the Parthenon’s surviving pedimental and metope fragments, and the standard reconstructions of Pheidias’ chryselephantine Athena. The result is a reconstruction of the statues as a sculptural ensemble, not a claim of exact likeness for lost faces.
 
@@ -133,11 +138,11 @@ The Eiffel Tower is modelled from its documented proportions and silhouette; the
 - HDR render target with a soft threshold bloom and ACES-style tone mapping
 - Low internal resolution is upscaled with a light sharpen pass; the quality selector trades resolution for speed
 - Procedural normal detail gives stone, brick and plaster their relief; glazed brick, iron, zinc and windows use weathered or reflective responses
-- The Babel, Pharos and Eiffel scenes add traced water reflections, layered procedural skies with atmospheric haze, and real cast shadows from their architecture, trees and surrounding city
+- The Pantheon, Parthenon, Babel, Pharos and Eiffel scenes all include procedural surroundings, layered skies with atmospheric haze, and cast shadows from their architecture and immediate setting (the Babel, Pharos and Eiffel scenes also add traced water reflections)
 
 ## Scope and accuracy
 
-Dimensions follow the documented metric figures for the Pantheon, Parthenon and Eiffel Tower. The model is intentionally an interpretive real-time sculpture rather than a survey: ornament, surface weathering and some modern liturgical furnishings are approximations. The Pantheon is presented in isolation, without the surrounding Piazza della Rotonda buildings or the obelisk fountain. The Babel and Pharos scenes are interpretive reconstructions rather than records of lost buildings; the Eiffel Tower’s lattice members, Parisian surroundings and landmarks are stylised procedural approximations. Scales and settings are plausible rather than archaeologically or architecturally exact.
+Dimensions follow the documented metric figures for the Pantheon, Parthenon and Eiffel Tower. The model is intentionally an interpretive real-time sculpture rather than a survey: ornament, surface weathering and some modern liturgical furnishings are approximations. The Piazza della Rotonda palazzi, café fronts, fountain and obelisk are stylised procedural surroundings; likewise the Parthenon’s Acropolis ensemble (Propylaea, Erechtheion, Temple of Athena Nike), olive groves, cliff landscape and Athens city plain are interpretive reconstructions of the site’s setting rather than measured records. The Babel and Pharos scenes are interpretive reconstructions rather than records of lost buildings; the Eiffel Tower’s lattice members, Parisian surroundings and landmarks are stylised procedural approximations. Scales and settings are plausible rather than archaeologically or architecturally exact.
 
 ## Stack
 

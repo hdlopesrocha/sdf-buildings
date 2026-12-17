@@ -621,6 +621,36 @@ const vec4 CAFES[8] = vec4[8](
   vec4(-43.8, -69.0, 5.1, 0.0),
   vec4(-44.1, -77.0, 2.6, 1.0)
 );
+const int N_ROWS = 8;
+// Each palazzo row: (u0, u1, depth, seed); second table: (unit width, local transform).
+const vec4 ROW_A[8] = vec4[8](
+  vec4(-105.0, -31.0, 14.0, 11.0),
+  vec4(-105.0, -31.0, 14.0, 23.0),
+  vec4(   4.0,  66.0, 14.0, 37.0),
+  vec4( -66.0,  -4.0, 14.0, 41.0),
+  vec4( -27.0,  58.0, 14.0, 53.0),
+  vec4( -27.0,  58.0, 14.0, 59.0),
+  vec4( -65.0,  65.0, 14.0, 67.0),
+  vec4( -14.0,  14.0, 12.0, 73.0)
+);
+const vec2 ROW_UK[8] = vec2[8](
+  vec2(10.6, 0.0), vec2(10.4, 1.0), vec2(10.3, 2.0), vec2(10.5, 2.0),
+  vec2(10.8, 3.0), vec2(10.7, 4.0), vec2(10.9, 5.0), vec2(11.0, 6.0)
+);
+vec3 rowLocal(vec3 p, float kind) {
+  if (kind < 0.5) return vec3(p.z, p.y, p.x - 51.0);
+  if (kind < 1.5) return vec3(p.z, p.y, -51.0 - p.x);
+  if (kind < 2.5) return vec3(p.x, p.y, -105.0 - p.z);
+  if (kind < 3.5) return vec3(p.z, p.y, p.x - 36.0);
+  if (kind < 4.5) return vec3(p.z, p.y, -36.0 - p.x);
+  if (kind < 5.5) return vec3(p.x, p.y, p.z - 58.0);
+  return vec3(p.x, p.y, -145.0 - p.z);
+}
+float rowBoxDistance(vec3 lp, float u0, float u1, float depth) {
+  vec3 bc = vec3((u0 + u1) * 0.5, GROUND_Y + 11.5, depth * 0.5 - 1.0);
+  vec3 bh = vec3((u1 - u0) * 0.5 + 2.5, 12.8, depth * 0.5 + 3.2);
+  return sdBox(lp - bc, bh);
+}
 
 float sdTaperBoxY(vec3 p, vec2 half0, vec2 half1, float y0, float y1) {
   float t = clamp((p.y - y0) / max(y1 - y0, 0.0001), 0.0, 1.0);
@@ -688,16 +718,17 @@ float buildingRowSDF(vec3 lp, float u0, float u1, float depth, float seed, float
 }
 
 float palazziSDF(vec3 p) {
-  float d = 1e5;
-  d = min(d, buildingRowSDF(vec3(p.z, p.y, p.x - 51.0), -105.0, -31.0, 14.0, 11.0, 10.6));
-  d = min(d, buildingRowSDF(vec3(p.z, p.y, -51.0 - p.x), -105.0, -31.0, 14.0, 23.0, 10.4));
-  d = min(d, buildingRowSDF(vec3(p.x, p.y, -105.0 - p.z), 4.0, 66.0, 14.0, 37.0, 10.3));
-  d = min(d, buildingRowSDF(vec3(p.x, p.y, -105.0 - p.z), -66.0, -4.0, 14.0, 41.0, 10.5));
-  d = min(d, buildingRowSDF(vec3(p.z, p.y, p.x - 36.0), -27.0, 58.0, 14.0, 53.0, 10.8));
-  d = min(d, buildingRowSDF(vec3(p.z, p.y, -36.0 - p.x), -27.0, 58.0, 14.0, 59.0, 10.7));
-  d = min(d, buildingRowSDF(vec3(p.x, p.y, p.z - 58.0), -65.0, 65.0, 14.0, 67.0, 10.9));
-  d = min(d, buildingRowSDF(vec3(p.x, p.y, -145.0 - p.z), -14.0, 14.0, 12.0, 73.0, 11.0));
-  return d;
+  float best = 1e9;
+  int bi = 0;
+  vec3 blp = vec3(0.0);
+  for (int i = 0; i < N_ROWS; i++) {
+    vec4 a = ROW_A[i];
+    vec3 lp = rowLocal(p, ROW_UK[i].y);
+    float bb = rowBoxDistance(lp, a.x, a.y, a.z);
+    if (bb < best) { best = bb; bi = i; blp = lp; }
+  }
+  vec4 a = ROW_A[bi];
+  return buildingRowSDF(blp, a.x, a.y, a.z, a.w, ROW_UK[bi].x);
 }
 
 // Simplified massing for shadows: body up to the eaves plus a small ridge
@@ -730,16 +761,19 @@ float buildingRowShadowSDF(vec3 lp, float u0, float u1, float depth, float seed,
 }
 
 float palazziShadowSDF(vec3 p) {
-  float d = 1e5;
-  d = min(d, buildingRowShadowSDF(vec3(p.z, p.y, p.x - 51.0), -105.0, -31.0, 14.0, 11.0, 10.6));
-  d = min(d, buildingRowShadowSDF(vec3(p.z, p.y, -51.0 - p.x), -105.0, -31.0, 14.0, 23.0, 10.4));
-  d = min(d, buildingRowShadowSDF(vec3(p.x, p.y, -105.0 - p.z), 4.0, 66.0, 14.0, 37.0, 10.3));
-  d = min(d, buildingRowShadowSDF(vec3(p.x, p.y, -105.0 - p.z), -66.0, -4.0, 14.0, 41.0, 10.5));
-  d = min(d, buildingRowShadowSDF(vec3(p.z, p.y, p.x - 36.0), -27.0, 58.0, 14.0, 53.0, 10.8));
-  d = min(d, buildingRowShadowSDF(vec3(p.z, p.y, -36.0 - p.x), -27.0, 58.0, 14.0, 59.0, 10.7));
-  d = min(d, buildingRowShadowSDF(vec3(p.x, p.y, p.z - 58.0), -65.0, 65.0, 14.0, 67.0, 10.9));
-  d = min(d, buildingRowShadowSDF(vec3(p.x, p.y, -145.0 - p.z), -14.0, 14.0, 12.0, 73.0, 11.0));
-  return d;
+  float best = 1e9;
+  int bi = 0;
+  vec3 blp = vec3(0.0);
+  for (int i = 0; i < N_ROWS; i++) {
+    vec4 a = ROW_A[i];
+    vec3 lp = rowLocal(p, ROW_UK[i].y);
+    vec3 bc = vec3((a.x + a.y) * 0.5, GROUND_Y + 11.0, a.z * 0.5 - 1.0);
+    vec3 bh = vec3((a.y - a.x) * 0.5 + 2.0, 12.0, a.z * 0.5 + 3.0);
+    float bb = sdBox(lp - bc, bh);
+    if (bb < best) { best = bb; bi = i; blp = lp; }
+  }
+  vec4 a = ROW_A[bi];
+  return buildingRowShadowSDF(blp, a.x, a.y, a.z, a.w, ROW_UK[bi].x);
 }
 
 float fountainSDF(vec3 p) {
@@ -1806,15 +1840,18 @@ bool buildingRowMaterial(vec3 lp, float u0, float u1, float depth, float seed, f
 bool piazzaEnvMaterial(vec3 p, vec3 n, out vec3 albedo, out float roughness, out float metalness) {
   if (cafeMaterial(p, n, albedo, roughness, metalness)) return true;
   if (fountainMaterial(p, n, albedo, roughness, metalness)) return true;
-  if (buildingRowMaterial(vec3(p.z, p.y, p.x - 51.0), -105.0, -31.0, 14.0, 11.0, 10.6, n, albedo, roughness, metalness)) return true;
-  if (buildingRowMaterial(vec3(p.z, p.y, -51.0 - p.x), -105.0, -31.0, 14.0, 23.0, 10.4, n, albedo, roughness, metalness)) return true;
-  if (buildingRowMaterial(vec3(p.x, p.y, -105.0 - p.z), 4.0, 66.0, 14.0, 37.0, 10.3, n, albedo, roughness, metalness)) return true;
-  if (buildingRowMaterial(vec3(p.x, p.y, -105.0 - p.z), -66.0, -4.0, 14.0, 41.0, 10.5, n, albedo, roughness, metalness)) return true;
-  if (buildingRowMaterial(vec3(p.z, p.y, p.x - 36.0), -27.0, 58.0, 14.0, 53.0, 10.8, n, albedo, roughness, metalness)) return true;
-  if (buildingRowMaterial(vec3(p.z, p.y, -36.0 - p.x), -27.0, 58.0, 14.0, 59.0, 10.7, n, albedo, roughness, metalness)) return true;
-  if (buildingRowMaterial(vec3(p.x, p.y, p.z - 58.0), -65.0, 65.0, 14.0, 67.0, 10.9, n, albedo, roughness, metalness)) return true;
-  if (buildingRowMaterial(vec3(p.x, p.y, -145.0 - p.z), -14.0, 14.0, 12.0, 73.0, 11.0, n, albedo, roughness, metalness)) return true;
-  return false;
+  float best = 1e9;
+  int bi = 0;
+  vec3 blp = vec3(0.0);
+  for (int i = 0; i < N_ROWS; i++) {
+    vec4 a = ROW_A[i];
+    vec3 lp = rowLocal(p, ROW_UK[i].y);
+    float bb = rowBoxDistance(lp, a.x, a.y, a.z);
+    if (bb < best) { best = bb; bi = i; blp = lp; }
+  }
+  if (best > 2.0) return false;
+  vec4 a = ROW_A[bi];
+  return buildingRowMaterial(blp, a.x, a.y, a.z, a.w, ROW_UK[bi].x, n, albedo, roughness, metalness);
 }
 
 void materialAt(vec3 p, vec3 n, out vec3 albedo, out float roughness, out float metalness, out bool interior) {

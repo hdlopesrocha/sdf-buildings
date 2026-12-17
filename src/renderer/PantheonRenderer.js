@@ -61,6 +61,109 @@ function createProgram(gl, vertexSource, fragmentSource) {
   return program
 }
 
+function compileShaderRaw(gl, type, source) {
+  const shader = gl.createShader(type)
+  gl.shaderSource(shader, source)
+  gl.compileShader(shader)
+  return shader
+}
+
+// Large scene shaders can take tens of seconds to compile on slower drivers.
+// Checking COMPILE_STATUS/LINK_STATUS synchronously blocks the main thread and
+// can trip the GPU watchdog (CONTEXT_LOST_WEBGL). When KHR_parallel_shader_compile
+// is available, poll COMPLETION_STATUS_KHR instead and never stall the browser.
+function createProgramAsync(gl, vertexSource, fragmentSource, isCancelled) {
+  return new Promise((resolve, reject) => {
+    if (gl.isContextLost()) {
+      const error = new Error('The WebGL context was lost before the scene could be compiled.')
+      error.code = 'CONTEXT_LOST'
+      reject(error)
+      return
+    }
+    // The extension has to be enabled before the shaders are linked; otherwise
+    // the completion query below blocks like a regular LINK_STATUS query.
+    const parallel = gl.getExtension('KHR_parallel_shader_compile')
+    const vertex = compileShaderRaw(gl, gl.VERTEX_SHADER, vertexSource)
+    const fragment = compileShaderRaw(gl, gl.FRAGMENT_SHADER, fragmentSource)
+    const program = gl.createProgram()
+    gl.attachShader(program, vertex)
+    gl.attachShader(program, fragment)
+    gl.linkProgram(program)
+
+    const cleanup = () => {
+      gl.deleteShader(vertex)
+      gl.deleteShader(fragment)
+    }
+    const fail = (message) => {
+      cleanup()
+      gl.deleteProgram(program)
+      reject(new Error(message))
+    }
+
+    const poll = () => {
+      if (isCancelled()) {
+        cleanup()
+        gl.deleteProgram(program)
+        resolve(null)
+        return
+      }
+      if (gl.isContextLost()) {
+        cleanup()
+        gl.deleteProgram(program)
+        const error = new Error('The WebGL context was lost while compiling the scene. Please reload the page.')
+        error.code = 'CONTEXT_LOST'
+        reject(error)
+        return
+      }
+      if (parallel) {
+        let complete = false
+        try {
+          complete = Boolean(gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR))
+        } catch {
+          complete = true
+        }
+        if (!complete) {
+          setTimeout(poll, 40)
+          return
+        }
+      }
+      const contextLostError = () => {
+        const error = new Error('The WebGL context was lost while compiling the scene.')
+        error.code = 'CONTEXT_LOST'
+        return error
+      }
+      if (!gl.getShaderParameter(vertex, gl.COMPILE_STATUS)) {
+        if (gl.isContextLost()) { cleanup(); gl.deleteProgram(program); reject(contextLostError()); return }
+        const log = gl.getShaderInfoLog(vertex) || 'Unknown vertex shader error.'
+        fail(`Shader compilation failed:\n${log}`)
+        return
+      }
+      if (!gl.getShaderParameter(fragment, gl.COMPILE_STATUS)) {
+        if (gl.isContextLost()) { cleanup(); gl.deleteProgram(program); reject(contextLostError()); return }
+        const log = gl.getShaderInfoLog(fragment) || 'Unknown fragment shader error.'
+        fail(`Shader compilation failed:\n${log}`)
+        return
+      }
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        if (gl.isContextLost()) { cleanup(); gl.deleteProgram(program); reject(contextLostError()); return }
+        const log = gl.getProgramInfoLog(program) || 'Unknown link error.'
+        fail(`Program link failed:\n${log}`)
+        return
+      }
+      cleanup()
+      if (isCancelled()) {
+        gl.deleteProgram(program)
+        resolve(null)
+        return
+      }
+      resolve(program)
+    }
+
+    // Yield once so the loading screen can paint before the status query.
+    setTimeout(poll, 0)
+  })
+}
+
 function makeUniformCache(gl, program) {
   const cache = new Map()
   return (name) => {
@@ -135,21 +238,13 @@ export class PantheonRenderer {
       throw new Error('WebGL2 is not available in this browser. The Pantheon needs WebGL2 to render its signed distance field.')
     }
 
-    this.gl.getExtension('OES_texture_float_linear')
     this.anisotropy = null
-    const anisotropyExtension = this.gl.getExtension('EXT_texture_filter_anisotropic')
-    if (anisotropyExtension) {
-      this.anisotropy = {
-        extension: anisotropyExtension,
-        max: this.gl.getParameter(anisotropyExtension.MAX_TEXTURE_MAX_ANISOTROPY_EXT),
-      }
-    }
-    this.hasHdr = Boolean(
-      this.gl.getExtension('EXT_color_buffer_float') ||
-      this.gl.getExtension('EXT_color_buffer_half_float')
-    )
+    this.hasHdr = false
+    this._setupExtensions()
 
     this.sceneKey = null
+    this.requestedSceneKey = null
+    this.contextLost = false
     this.qualityKey = 'balanced'
     this.qualityScale = QUALITY_LEVELS[this.qualityKey].scale
     this.exposure = 1.0
@@ -164,6 +259,8 @@ export class PantheonRenderer {
     this.renderTargets = null
     this.resizeObserver = null
     this.raf = 0
+    this.sceneCompiling = false
+    this.sceneToken = 0
     this.lastFrameTime = 0
     this.lastTickTime = 0
     this.dragging = false
@@ -189,6 +286,23 @@ export class PantheonRenderer {
     this._updateSun(this.sunValue)
     this.resize()
     this._startLoop()
+  }
+
+  _setupExtensions() {
+    const gl = this.gl
+    gl.getExtension('OES_texture_float_linear')
+    this.anisotropy = null
+    const anisotropyExtension = gl.getExtension('EXT_texture_filter_anisotropic')
+    if (anisotropyExtension) {
+      this.anisotropy = {
+        extension: anisotropyExtension,
+        max: gl.getParameter(anisotropyExtension.MAX_TEXTURE_MAX_ANISOTROPY_EXT),
+      }
+    }
+    this.hasHdr = Boolean(
+      gl.getExtension('EXT_color_buffer_float') ||
+      gl.getExtension('EXT_color_buffer_half_float')
+    )
   }
 
   _createResources() {
@@ -383,22 +497,72 @@ export class PantheonRenderer {
     this._markDirty(true)
   }
 
-  setScene(key) {
+
+  async setScene(key) {
     const source = SCENE_SHADERS[key]
-    if (!source || (key === this.sceneKey && this.sceneProgram)) return
+    if (!source) return false
+    if (key === this.sceneKey && this.sceneProgram) return true
     const gl = this.gl
+    const token = ++this.sceneToken
+    this.requestedSceneKey = key
+    // Stop scheduling frames while the driver compiles the next shader. A
+    // continuous rAF/compositor stream during a long compile can trip Chrome's
+    // GPU watchdog even when the main thread is responsive.
+    this.sceneCompiling = true
+    if (this.raf) {
+      cancelAnimationFrame(this.raf)
+      this.raf = 0
+    }
     if (this.sceneProgram) {
+      gl.useProgram(null)
       gl.deleteProgram(this.sceneProgram)
       this.sceneProgram = null
       this.sceneUniform = null
     }
-    const program = createProgram(gl, fullscreenVertexSource, source)
+    this.sceneKey = null
+    this.readyNotified = false
+    this._markDirty(true)
+
+    const cancelled = () => this.disposed || token !== this.sceneToken
+    let program = null
+    try {
+      while (!cancelled()) {
+        if (this.contextLost || gl.isContextLost()) {
+          // The browser will restore the context and the restored handler
+          // rebuilds the pipeline resources; wait and retry the compile.
+          await new Promise((resolve) => setTimeout(resolve, 100))
+          continue
+        }
+        try {
+          program = await createProgramAsync(gl, fullscreenVertexSource, source, cancelled)
+          break
+        } catch (caught) {
+          if (caught && caught.code === 'CONTEXT_LOST') {
+            this.contextLost = true
+            continue
+          }
+          throw caught
+        }
+      }
+    } catch (caught) {
+      this.sceneCompiling = false
+      throw caught
+    }
+    if (!program) return false
+    if (this.disposed || token !== this.sceneToken) {
+      gl.deleteProgram(program)
+      return false
+    }
     this.sceneKey = key
     this.sceneProgram = program
     this.sceneUniform = makeUniformCache(gl, program)
     gl.useProgram(program)
     gl.uniform1i(this.sceneUniform('uInscription'), 0)
+    this.sceneCompiling = false
+    this.readyNotified = false
     this._markDirty(true)
+    if (!this.raf) this._startLoop()
+    return true
   }
 
   setQuality(key) {
@@ -482,8 +646,13 @@ export class PantheonRenderer {
   }
 
   _startLoop() {
+    if (this.raf) return
     const tick = (now) => {
       if (this.disposed) return
+      if (this.sceneCompiling) {
+        this.raf = 0
+        return
+      }
       this.raf = requestAnimationFrame(tick)
       if (!this.running || document.hidden) return
       this._advanceMovement(now)
@@ -700,7 +869,35 @@ export class PantheonRenderer {
       else this._markDirty(false)
     }
     this.onResize = () => this.resize()
+    this.onContextLost = (event) => {
+      event.preventDefault()
+      if (this.disposed) return
+      this.contextLost = true
+      this.sceneProgram = null
+      this.sceneUniform = null
+      if (this.raf) {
+        cancelAnimationFrame(this.raf)
+        this.raf = 0
+      }
+      this.options.onContextLost?.()
+    }
+    this.onContextRestored = () => {
+      if (this.disposed) return
+      this._setupExtensions()
+      this._createResources()
+      this.renderTargets = null
+      this.width = 0
+      this.height = 0
+      this.resize()
+      this.contextLost = false
+      if (!this.sceneCompiling && this.requestedSceneKey) {
+        this.readyNotified = false
+        this.setScene(this.requestedSceneKey).catch((caught) => this.options.onError?.(caught))
+      }
+    }
 
+    this.canvas.addEventListener('webglcontextlost', this.onContextLost)
+    this.canvas.addEventListener('webglcontextrestored', this.onContextRestored)
     this.canvas.addEventListener('pointerdown', this.onPointerDown)
     this.canvas.addEventListener('pointermove', this.onPointerMove)
     this.canvas.addEventListener('pointerup', this.onPointerUp)
@@ -861,6 +1058,8 @@ export class PantheonRenderer {
     cancelAnimationFrame(this.raf)
     if (this.resizeObserver) this.resizeObserver.disconnect()
     else window.removeEventListener('resize', this.onResize)
+    this.canvas.removeEventListener('webglcontextlost', this.onContextLost)
+    this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored)
     this.canvas.removeEventListener('pointerdown', this.onPointerDown)
     this.canvas.removeEventListener('pointermove', this.onPointerMove)
     this.canvas.removeEventListener('pointerup', this.onPointerUp)

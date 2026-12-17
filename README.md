@@ -134,6 +134,7 @@ The Eiffel Tower is modelled from its documented proportions and silhouette; the
 - WebGL2 fragment-shader ray marcher over a single procedural SDF scene for each monument
 - The landing page renders no WebGL; a renderer is created when entering a scene and disposed when returning home
 - Scene shaders are compiled on demand and only the active scene program is kept on the GPU, so startup stays quick and drivers do not have to hold several large programs at once
+- Scene compilation is asynchronous (polling `KHR_parallel_shader_compile`) while the loading screen stays static, avoiding GPU-watchdog context loss during long links; if a context is still lost, it is restored and the scene recompiled automatically
 - Temporal accumulation with sub-pixel jitter when the camera is still
 - HDR render target with a soft threshold bloom and ACES-style tone mapping
 - Low internal resolution is upscaled with a light sharpen pass; the quality selector trades resolution for speed

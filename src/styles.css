@@ -1048,6 +1048,18 @@ kbd {
   animation: loading-sweep 1.8s cubic-bezier(0.65, 0, 0.35, 1) infinite;
 }
 
+/* A static mark while compiling avoids waking the compositor every frame
+   during a long shader link, which can otherwise trip the GPU watchdog. */
+.is-loading .loading-rule span {
+  left: 35%;
+  animation: none;
+}
+
+.is-loading .wipe {
+  opacity: 0;
+  transition: none;
+}
+
 .loading-mark p {
   margin: 0;
   color: rgba(241, 234, 222, 0.42);

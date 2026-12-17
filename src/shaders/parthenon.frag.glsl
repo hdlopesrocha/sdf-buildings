@@ -23,6 +23,12 @@ uniform sampler2D uInscription;
 const float PI = 3.141592653589793;
 const float TAU = 6.283185307179586;
 
+// Runtime loop bound derived from a uniform so the driver keeps compact loops
+// instead of unrolling large sculpture/column bodies into enormous shaders.
+int loopCount(float n) {
+  return int(n + min(uResolution.x, 0.0));
+}
+
 // -----------------------------------------------------------------------------
 // Parthenon dimensions (metres, after the recorded Attic foot)
 // -----------------------------------------------------------------------------
@@ -285,13 +291,15 @@ float exteriorColumns(vec3 p) {
   if (env > 0.4) return env;
 
   float d = 100.0;
-  for (int i = 0; i < 8; i++) {
+  int nFront = loopCount(8.0);
+  for (int i = 0; i < nFront; i++) {
     float x = (float(i) - 3.5) * COL_SPACING;
     d = min(d, sdDoricColumn(p, vec2(x, -COL_Z0), 0.0, COL_H, COL_R, COL_RTOP));
     d = min(d, sdDoricColumn(p, vec2(x,  COL_Z0), 0.0, COL_H, COL_R, COL_RTOP));
   }
-  for (int j = 1; j < 16; j++) {
-    float z = -COL_Z0 + float(j) * COL_SPACING;
+  int nFlank = loopCount(15.0);
+  for (int j = 0; j < nFlank; j++) {
+    float z = -COL_Z0 + float(j + 1) * COL_SPACING;
     d = min(d, sdDoricColumn(p, vec2(-COL_XSIDE, z), 0.0, COL_H, COL_R, COL_RTOP));
     d = min(d, sdDoricColumn(p, vec2( COL_XSIDE, z), 0.0, COL_H, COL_R, COL_RTOP));
   }
@@ -310,14 +318,15 @@ float pronaosColumns(vec3 p) {
   if (env > 0.4) return env;
 
   float d = 100.0;
+  int innerCount = loopCount(6.0);
   if (eastEnv < 0.4) {
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < innerCount; i++) {
       float x = (float(i) - 2.5) * 2.94;
       d = min(d, sdDoricColumn(p, vec2(x, -31.4), 0.0, COL_H, 0.73, 0.58));
     }
   }
   if (westEnv < 0.4) {
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < innerCount; i++) {
       float x = (float(i) - 2.5) * 2.94;
       d = min(d, sdDoricColumn(p, vec2(x, 31.4), 0.0, COL_H, 0.73, 0.58));
     }
@@ -396,12 +405,13 @@ float interiorOrder(vec3 p) {
                     vec3(8.4, 5.825, 15.55));
   if (env > 0.4) return env;
   float d = 100.0;
-  for (int j = 0; j < 6; j++) {
+  int nOrder = loopCount(6.0);
+  for (int j = 0; j < nOrder; j++) {
     float z = -26.0 + float(j) * 4.55;
     d = min(d, sdDoricColumn(p, vec2(-7.05, z), 0.0, 5.05, 0.46, 0.39));
     d = min(d, sdDoricColumn(p, vec2( 7.05, z), 0.0, 5.05, 0.46, 0.39));
   }
-  for (int j = 0; j < 6; j++) {
+  for (int j = 0; j < nOrder; j++) {
     float z = -26.0 + float(j) * 4.55;
     d = min(d, sdDoricColumn(p, vec2(-7.05, z), 5.56, 5.15, 0.42, 0.36));
     d = min(d, sdDoricColumn(p, vec2( 7.05, z), 5.56, 5.15, 0.42, 0.36));
@@ -499,7 +509,8 @@ float sdFigure(vec3 p, vec3 c, float scale, float yaw, float pose, float female)
   } else {
     // Chiton: a flared skirt with soft vertical folds and an overfold.
     d = smin(d, sdFrustumY(q, 0.19, 0.125, 0.07, 0.58), 0.028);
-    for (int i = 0; i < 8; i++) {
+    int folds = loopCount(8.0);
+    for (int i = 0; i < folds; i++) {
       float a = float(i) * TAU / 8.0;
       vec3 a0 = vec3(cos(a) * 0.180, 0.075, sin(a) * 0.180);
       vec3 a1 = vec3(cos(a) * 0.122, 0.565, sin(a) * 0.122);
@@ -617,6 +628,33 @@ float sdHorse(vec3 p, vec3 c, float scale, float yaw, float rearing) {
   return d * scale;
 }
 
+// Pediment groups: east birth of Athena (0..7), west contest (8..13).
+const vec3 PED_POS[14] = vec3[14](
+  vec3(-2.25, 13.78, -35.58), vec3(1.80, 13.78, -35.58),
+  vec3(-6.15, 13.78, -35.54), vec3(5.75, 13.78, -35.54),
+  vec3(-9.35, 13.77, -35.50), vec3(9.10, 13.77, -35.50),
+  vec3(-12.20, 13.76, -35.48), vec3(12.00, 13.76, -35.48),
+  vec3(-1.85, 13.78, 35.58), vec3(1.85, 13.78, 35.58),
+  vec3(-9.70, 13.77, 35.49), vec3(9.60, 13.77, 35.49),
+  vec3(-12.60, 13.76, 35.47), vec3(12.40, 13.76, 35.47)
+);
+const vec4 PED_PAR[14] = vec4[14](
+  vec4(2.70, 0.16, 1.0, 0.0), vec4(2.82, -0.20, 2.0, 1.0),
+  vec4(2.02, 0.38, 1.0, 1.0), vec4(2.00, -0.42, 2.0, 0.0),
+  vec4(1.55, 0.50, 3.0, 1.0), vec4(1.50, -0.55, 4.0, 0.0),
+  vec4(1.12, 0.62, 3.0, 0.0), vec4(1.08, -0.65, 4.0, 1.0),
+  vec4(2.68, PI - 0.20, 2.0, 1.0), vec4(2.68, PI + 0.20, 2.0, 0.0),
+  vec4(1.55, PI + 0.45, 4.0, 1.0), vec4(1.50, PI - 0.45, 3.0, 0.0),
+  vec4(1.05, PI + 0.60, 3.0, 0.0), vec4(1.02, PI - 0.60, 4.0, 1.0)
+);
+const vec3 PED_HORSE_POS[4] = vec3[4](
+  vec3(-14.10, 13.76, -35.46), vec3(14.00, 13.76, -35.46),
+  vec3(-6.80, 13.78, 35.52), vec3(6.90, 13.78, 35.52)
+);
+const vec4 PED_HORSE_PAR[4] = vec4[4](
+  vec4(0.72, 0.95, 0.0, 0.0), vec4(0.70, -0.95, 0.0, 0.0),
+  vec4(1.55, 0.35, 1.0, 0.0), vec4(1.55, -0.35, 1.0, 0.0)
+);
 float pedimentSculpture(vec3 p) {
   // Conservative envelopes for the two tympana. The sculpture group protrudes
   // from the painted face, so a hard "return 100" at the slab boundary used to
@@ -631,31 +669,22 @@ float pedimentSculpture(vec3 p) {
   bool east = p.z < 0.0;
 
   float d = 100.0;
-  if (east) {
-    // Birth of Athena. Zeus enthroned at the centre, Athena springing forward,
-    // flanked by seated and standing deities, with reclining figures and the
-    // horses of Helios and Selene compressed into the corners.
-    d = min(d, sdFigure(p, vec3(-2.25, 13.78, -35.58), 2.70, 0.16, 1.0, 0.0));
-    d = min(d, sdFigure(p, vec3( 1.80, 13.78, -35.58), 2.82, -0.20, 2.0, 1.0));
-    d = min(d, sdFigure(p, vec3(-6.15, 13.78, -35.54), 2.02, 0.38, 1.0, 1.0));
-    d = min(d, sdFigure(p, vec3( 5.75, 13.78, -35.54), 2.00, -0.42, 2.0, 0.0));
-    d = min(d, sdFigure(p, vec3(-9.35, 13.77, -35.50), 1.55, 0.50, 3.0, 1.0));
-    d = min(d, sdFigure(p, vec3( 9.10, 13.77, -35.50), 1.50, -0.55, 4.0, 0.0));
-    d = min(d, sdFigure(p, vec3(-12.20, 13.76, -35.48), 1.12, 0.62, 3.0, 0.0));
-    d = min(d, sdFigure(p, vec3( 12.00, 13.76, -35.48), 1.08, -0.65, 4.0, 1.0));
-    d = min(d, sdHorse(p, vec3(-14.10, 13.76, -35.46), 0.72, 0.95, 0.0));
-    d = min(d, sdHorse(p, vec3( 14.00, 13.76, -35.46), 0.70, -0.95, 0.0));
-  } else {
-    // The contest of Athena and Poseidon, with rearing horses and the river
-    // gods reclining in the corners.
-    d = min(d, sdFigure(p, vec3(-1.85, 13.78, 35.58), 2.68, PI - 0.20, 2.0, 1.0));
-    d = min(d, sdFigure(p, vec3( 1.85, 13.78, 35.58), 2.68, PI + 0.20, 2.0, 0.0));
-    d = min(d, sdHorse(p, vec3(-6.80, 13.78, 35.52), 1.55, 0.35, 1.0));
-    d = min(d, sdHorse(p, vec3( 6.90, 13.78, 35.52), 1.55, -0.35, 1.0));
-    d = min(d, sdFigure(p, vec3(-9.70, 13.77, 35.49), 1.55, PI + 0.45, 4.0, 1.0));
-    d = min(d, sdFigure(p, vec3( 9.60, 13.77, 35.49), 1.50, PI - 0.45, 3.0, 0.0));
-    d = min(d, sdFigure(p, vec3(-12.60, 13.76, 35.47), 1.05, PI + 0.60, 3.0, 0.0));
-    d = min(d, sdFigure(p, vec3(12.40, 13.76, 35.47), 1.02, PI - 0.60, 4.0, 1.0));
+  // Birth of Athena (east, 8 figures) and the contest with Poseidon (west, 6),
+  // with corner horses. Tables and runtime loop bounds keep sdFigure/sdHorse
+  // compiled once rather than expanded at every figure call site.
+  int figBase = east ? 0 : 8;
+  int figCount = east ? 8 : 6;
+  for (int i = 0; i < figCount; i++) {
+    int j = figBase + i;
+    vec4 par = PED_PAR[j];
+    d = min(d, sdFigure(p, PED_POS[j], par.x, par.y, par.z, par.w));
+  }
+  int horseBase = east ? 0 : 2;
+  int horseCount = 2;
+  for (int i = 0; i < horseCount; i++) {
+    int j = horseBase + i;
+    vec4 hp = PED_HORSE_PAR[j];
+    d = min(d, sdHorse(p, PED_HORSE_POS[j], hp.x, hp.y, hp.z));
   }
 
   // Carve the group to the raking line of the tympanum. Otherwise tall heads
@@ -746,7 +775,8 @@ float athenaParthenos(vec3 p) {
 
   // Long peplos with vertical folds and a high overfold at the waist.
   d = smin(d, sdFrustumY(q, 1.02, 0.73, 0.66, 5.75), 0.055);
-  for (int i = 0; i < 14; i++) {
+  int nFolds = loopCount(14.0);
+  for (int i = 0; i < nFolds; i++) {
     float a = float(i) * TAU / 14.0;
     vec3 a0 = vec3(cos(a) * 1.01, 0.72, sin(a) * 1.01);
     vec3 a1 = vec3(cos(a) * 0.735, 5.65, sin(a) * 0.735);
@@ -770,7 +800,8 @@ float athenaParthenos(vec3 p) {
   d = smin(d, sdEllipsoid(q - vec3(0.0, 7.62, -0.38), vec3(0.88, 0.82, 0.16)), 0.055);
   d = smin(d, sdEllipsoid(q - vec3(0.0, 7.56, -0.53), vec3(0.23, 0.23, 0.06)), 0.055);
   d = smin(d, sdTorusXY(q - vec3(0.0, 7.56, -0.54), vec2(0.23, 0.025)), 0.055);
-  for (int i = 0; i < 6; i++) {
+  int nGorgon = loopCount(6.0);
+  for (int i = 0; i < nGorgon; i++) {
     float a = float(i) * TAU / 6.0;
     d = min(d, sdCapsule(q, vec3(cos(a) * 0.82, 7.0 + sin(a) * 0.55, -0.42),
                          vec3(cos(a) * 0.92, 6.82 + sin(a) * 0.62, -0.40), 0.018));
@@ -912,7 +943,8 @@ float oliveSDF(vec3 p) {
                  max((GROUND_Y - 0.3) - p.y, p.y - (GROUND_Y + 8.0)));
   if (ob > 1.0) return ob * 0.82;
   float best = 1e5; vec4 o = OLIVES[0];
-  for (int i = 0; i < N_OLIVES; i++) {
+  int nOlive = loopCount(float(N_OLIVES));
+  for (int i = 0; i < nOlive; i++) {
     vec2 dd = p.xz - OLIVES[i].xy;
     float d2 = dot(dd, dd) / (OLIVES[i].z * OLIVES[i].z);
     if (d2 < best) { best = d2; o = OLIVES[i]; }
@@ -1080,14 +1112,18 @@ float mapShadow(vec3 p) {
   d = min(d, max(tri, abs(p.z) - PED_Z));
 
   // Outer columns: unfluted massing with a slight capital.
+  // Simplified massing for the temple is shared with the main field; loops use
+  // runtime bounds so they stay compact during shader compilation.
   if (p.y < COL_H + 0.5 && abs(p.x) < 16.0 && abs(p.z) < 34.4) {
-    for (int i = 0; i < 8; i++) {
+    int nFront = loopCount(8.0);
+    for (int i = 0; i < nFront; i++) {
       float x = (float(i) - 3.5) * COL_SPACING;
       d = min(d, sdCappedCylinderY(p - vec3(x, 0.0, -COL_Z0), 0.95, 0.0, COL_H - 0.25));
       d = min(d, sdCappedCylinderY(p - vec3(x, 0.0,  COL_Z0), 0.95, 0.0, COL_H - 0.25));
     }
-    for (int j = 1; j < 16; j++) {
-      float z = -COL_Z0 + float(j) * COL_SPACING;
+    int nFlank = loopCount(15.0);
+    for (int j = 0; j < nFlank; j++) {
+      float z = -COL_Z0 + float(j + 1) * COL_SPACING;
       d = min(d, sdCappedCylinderY(p - vec3(-COL_XSIDE, 0.0, z), 0.95, 0.0, COL_H - 0.25));
       d = min(d, sdCappedCylinderY(p - vec3( COL_XSIDE, 0.0, z), 0.95, 0.0, COL_H - 0.25));
     }
@@ -1095,7 +1131,8 @@ float mapShadow(vec3 p) {
 
   // The front and rear porches have their own inner order.
   if (p.y < COL_H && abs(p.x) < 9.2) {
-    for (int i = 0; i < 6; i++) {
+    int innerCount = loopCount(6.0);
+    for (int i = 0; i < innerCount; i++) {
       float x = (float(i) - 2.5) * 2.94;
       d = min(d, sdCappedCylinderY(p - vec3(x, 0.0, -31.4), 0.76, 0.0, COL_H - 0.25));
       d = min(d, sdCappedCylinderY(p - vec3(x, 0.0,  31.4), 0.76, 0.0, COL_H - 0.25));
@@ -1345,7 +1382,8 @@ bool oliveMaterial(vec3 p, vec3 n, out vec3 albedo, out float roughness, out flo
   albedo = vec3(0.1); roughness = 0.88; metalness = 0.0;
   if (p.y < GROUND_Y - 0.2) return false;
   float best = 18.49; vec4 o = OLIVES[0];
-  for (int i = 0; i < N_OLIVES; i++) {
+  int nOlive = loopCount(float(N_OLIVES));
+  for (int i = 0; i < nOlive; i++) {
     vec2 dd = p.xz - OLIVES[i].xy;
     float d2 = dot(dd, dd) / (OLIVES[i].z * OLIVES[i].z);
     if (d2 < best) { best = d2; o = OLIVES[i]; }

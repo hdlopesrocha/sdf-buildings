@@ -110,17 +110,35 @@ function handleCameraBreak() {
   }
 }
 
+function handleContextLost() {
+  ready.value = false
+  loading.value = true
+  wiping.value = false
+  error.value = ''
+  startedAt = performance.now()
+}
+
+function handleRenderError(caught) {
+  error.value = caught instanceof Error ? caught.message : String(caught)
+  loading.value = false
+  ready.value = false
+}
+
 async function startRenderer(sceneId, viewId) {
   if (!canvas.value) return
   try {
-    renderer.value = new PantheonRenderer(canvas.value, {
+    const instance = new PantheonRenderer(canvas.value, {
       onReady: notifyReady,
       onCameraBreak: handleCameraBreak,
+      onContextLost: handleContextLost,
+      onError: handleRenderError,
     })
-    renderer.value.setScene(sceneId)
-    renderer.value.setView(viewById.value[viewId] || views.value[0], true)
-    renderer.value.setSun(sunValue.value)
-    renderer.value.setQuality(quality.value)
+    renderer.value = instance
+    const loaded = await instance.setScene(sceneId)
+    if (!loaded || renderer.value !== instance) return
+    instance.setView(viewById.value[viewId] || views.value[0], true)
+    instance.setSun(sunValue.value)
+    instance.setQuality(quality.value)
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
     loading.value = false
@@ -150,9 +168,14 @@ async function enterScene(id) {
   startHintTimer()
 
   if (!home.value && renderer.value) {
+    const instance = renderer.value
     try {
-      renderer.value.setScene(id)
-      renderer.value.setView(view, true)
+      ready.value = false
+      loading.value = true
+      startedAt = performance.now()
+      const loaded = await instance.setScene(id)
+      if (!loaded || renderer.value !== instance) return
+      instance.setView(view, true)
     } catch (caught) {
       error.value = caught instanceof Error ? caught.message : String(caught)
       loading.value = false
@@ -208,35 +231,47 @@ onBeforeUnmount(() => {
 })
 
 function selectScene(id) {
-  if (wiping.value || !renderer.value || id === activeScene.value || !SCENES[id]) return
+  if (wiping.value || loading.value || !renderer.value || id === activeScene.value || !SCENES[id]) return
   const next = SCENES[id]
   wiping.value = true
   infoOpen.value = false
   qualityOpen.value = false
-  wipeTimerA = window.setTimeout(() => {
+  wipeTimerA = window.setTimeout(async () => {
+    const instance = renderer.value
+    if (!instance) {
+      wiping.value = false
+      return
+    }
     activeScene.value = id
     document.title = `${next.name} — An SDF Study`
     const view = next.views.find((entry) => entry.id === next.defaultView) || next.views[0]
     activeView.value = view.id
+    ready.value = false
+    loading.value = true
+    wiping.value = false
+    startedAt = performance.now()
+    // Let the static loading screen paint before the driver starts compiling;
+    // otherwise that first paint can block behind the shader compile and trip
+    // the GPU watchdog.
+    await nextTick()
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    if (!renderer.value || renderer.value !== instance) return
     try {
-      renderer.value.setScene(id)
-      renderer.value.setView(view, true)
+      const loaded = await instance.setScene(id)
+      if (!loaded || renderer.value !== instance) return
+      instance.setView(view, true)
+      syncUrl(id, view.id)
+      startHintTimer()
+      freeView.value = false
     } catch (caught) {
       error.value = caught instanceof Error ? caught.message : String(caught)
-      wiping.value = false
-      return
+      loading.value = false
     }
-    syncUrl(id, view.id)
-    startHintTimer()
-    freeView.value = false
-    wipeTimerB = window.setTimeout(() => {
-      wiping.value = false
-    }, 120)
   }, 210)
 }
 
 function selectView(id) {
-  if (wiping.value || !renderer.value) return
+  if (wiping.value || loading.value || !renderer.value) return
   const view = viewById.value[id]
   if (!view) return
   if (activeView.value === id) {

@@ -604,16 +604,247 @@ float porticoStructure(vec3 p) {
   return d;
 }
 
-float mapScene(vec3 p) {
-  // Early out against the monument envelope.
-  float bounds = sdBox(p - vec3(0.0, 20.0, -10.0), vec3(43.0, 32.0, 42.0));
-  if (bounds > 1.0) {
-    return min(p.y - GROUND_Y, bounds);
-  }
+// -----------------------------------------------------------------------------
+// Piazza della Rotonda: Roman palazzi, cafés and the obelisk fountain
+// -----------------------------------------------------------------------------
+const vec2 FOUNTAIN_C = vec2(8.0, -64.0);
+const float FOUNTAIN_WATER_Y = -0.60;
+const float FOUNTAIN_INNER_R = 4.84;
+const int N_CAFES = 8;
+const vec4 CAFES[8] = vec4[8](
+  vec4( 44.0, -50.5, 0.4, 0.0),
+  vec4( 44.2, -57.5, 2.1, 1.0),
+  vec4( 43.8, -64.8, 4.4, 2.0),
+  vec4( 44.3, -72.0, 1.2, 0.0),
+  vec4(-44.0, -54.0, 3.4, 1.0),
+  vec4(-44.2, -61.5, 0.8, 2.0),
+  vec4(-43.8, -69.0, 5.1, 0.0),
+  vec4(-44.1, -77.0, 2.6, 1.0)
+);
 
-  float ground = p.y - GROUND_Y;
-  float d = ground;
-  float radial = length(p.xz);
+float sdTaperBoxY(vec3 p, vec2 half0, vec2 half1, float y0, float y1) {
+  float t = clamp((p.y - y0) / max(y1 - y0, 0.0001), 0.0, 1.0);
+  vec2 hz = mix(half0, half1, t);
+  vec2 q = abs(p.xz) - hz;
+  float d2 = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+  float dy = max(y0 - p.y, p.y - y1);
+  return max(d2, dy) * 0.78;
+}
+
+float sdCapsule(vec3 p, vec3 a, vec3 b, float r) {
+  vec3 pa = p - a;
+  vec3 ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0);
+  return length(pa - ba * h) - r;
+}
+
+float rowUnitHeight(float seed, float idx) {
+  return mix(14.0, 18.2, hash12(vec2(seed * 7.13 + 1.3, idx * 3.71 + 2.1)));
+}
+
+float rowUnitChimney(float seed, float idx) {
+  return hash12(vec2(seed * 3.7 + 2.1, idx * 5.3 + 0.7));
+}
+
+// lp = (along-facade u, y, depth-inward w); the facade plane is w = 0.
+float rowUnitSDF(vec3 lp, float uc, float halfW, float depth, float seed, float idx) {
+  float topY = GROUND_Y + rowUnitHeight(seed, idx);
+  vec3 q = vec3(lp.x - uc, lp.y, lp.z);
+  float body = sdBox(q - vec3(0.0, (GROUND_Y + topY) * 0.5, depth * 0.5),
+                     vec3(halfW, (topY - GROUND_Y) * 0.5, depth * 0.5));
+  float eave = sdBox(q - vec3(0.0, topY + 0.14, depth * 0.5 - 0.12),
+                     vec3(halfW + 0.18, 0.20, depth * 0.5 + 0.36));
+  float y0 = topY + 0.34;
+  float y1 = topY + 2.75;
+  float t = clamp((lp.y - y0) / (y1 - y0), 0.0, 1.0);
+  vec2 rh = vec2(halfW + 0.20 - t * (halfW * 0.55), depth * 0.5 + 0.34 - t * (depth * 0.5 - 0.30));
+  vec2 dq = vec2(abs(q.x) - rh.x, abs(q.z - depth * 0.5) - rh.y);
+  float rd2 = length(max(dq, 0.0)) + min(max(dq.x, dq.y), 0.0);
+  float roof = max(rd2, max(y0 - lp.y, lp.y - y1)) * 0.72;
+
+  float chA = rowUnitChimney(seed, idx);
+  vec3 cq = q - vec3((chA - 0.5) * halfW * 1.15, topY + 3.55, depth * mix(0.34, 0.68, chA));
+  float chim = sdBox(cq, vec3(0.42, 1.30, 0.36));
+  float chimCap = sdBox(cq - vec3(0.0, 1.32, 0.0), vec3(0.50, 0.12, 0.44));
+  return min(min(body, eave), min(roof, min(chim, chimCap)));
+}
+
+float buildingRowSDF(vec3 lp, float u0, float u1, float depth, float seed, float unitW) {
+  vec3 bc = vec3((u0 + u1) * 0.5, GROUND_Y + 11.5, depth * 0.5 - 1.0);
+  vec3 bh = vec3((u1 - u0) * 0.5 + 2.5, 12.8, depth * 0.5 + 3.2);
+  float bb = sdBox(lp - bc, bh);
+  if (bb > 1.5) return bb * 0.78;
+  float total = u1 - u0;
+  float n = max(floor(total / unitW + 0.5), 1.0);
+  float wide = total / n;
+  float fi = clamp(floor((lp.x - u0) / wide), 0.0, n - 1.0);
+  float uc = u0 + (fi + 0.5) * wide;
+  float d = rowUnitSDF(lp, uc, wide * 0.5, depth, seed, fi);
+  if (abs(lp.x - uc) > wide * 0.5 - 1.6) {
+    if (fi > 0.5) d = min(d, rowUnitSDF(lp, uc - wide, wide * 0.5, depth, seed, fi - 1.0));
+    if (fi < n - 0.5) d = min(d, rowUnitSDF(lp, uc + wide, wide * 0.5, depth, seed, fi + 1.0));
+  }
+  return d * 0.80;
+}
+
+float palazziSDF(vec3 p) {
+  float d = 1e5;
+  d = min(d, buildingRowSDF(vec3(p.z, p.y, p.x - 51.0), -105.0, -31.0, 14.0, 11.0, 10.6));
+  d = min(d, buildingRowSDF(vec3(p.z, p.y, -51.0 - p.x), -105.0, -31.0, 14.0, 23.0, 10.4));
+  d = min(d, buildingRowSDF(vec3(p.x, p.y, -105.0 - p.z), 4.0, 66.0, 14.0, 37.0, 10.3));
+  d = min(d, buildingRowSDF(vec3(p.x, p.y, -105.0 - p.z), -66.0, -4.0, 14.0, 41.0, 10.5));
+  d = min(d, buildingRowSDF(vec3(p.z, p.y, p.x - 36.0), -27.0, 58.0, 14.0, 53.0, 10.8));
+  d = min(d, buildingRowSDF(vec3(p.z, p.y, -36.0 - p.x), -27.0, 58.0, 14.0, 59.0, 10.7));
+  d = min(d, buildingRowSDF(vec3(p.x, p.y, p.z - 58.0), -65.0, 65.0, 14.0, 67.0, 10.9));
+  d = min(d, buildingRowSDF(vec3(p.x, p.y, -145.0 - p.z), -14.0, 14.0, 12.0, 73.0, 11.0));
+  return d;
+}
+
+// Simplified massing for shadows: body up to the eaves plus a small ridge
+// cap, leaving the sloped roof surfaces outside the shadow volume.
+float rowUnitShadowSDF(vec3 lp, float uc, float halfW, float depth, float seed, float idx) {
+  float topY = GROUND_Y + rowUnitHeight(seed, idx);
+  vec3 q = vec3(lp.x - uc, lp.y, lp.z);
+  // Keep the shadow mass inside the walls so roofs and cornices never
+  // shadow themselves; eaves, roofs and chimneys are omitted.
+  return sdBox(q - vec3(0.0, (GROUND_Y + topY - 0.30) * 0.5, depth * 0.5),
+               vec3(halfW - 0.15, (topY - 0.30 - GROUND_Y) * 0.5, depth * 0.5 - 0.15)) * 0.82;
+}
+
+float buildingRowShadowSDF(vec3 lp, float u0, float u1, float depth, float seed, float unitW) {
+  vec3 bc = vec3((u0 + u1) * 0.5, GROUND_Y + 11.0, depth * 0.5 - 1.0);
+  vec3 bh = vec3((u1 - u0) * 0.5 + 2.0, 12.0, depth * 0.5 + 3.0);
+  float bb = sdBox(lp - bc, bh);
+  if (bb > 1.5) return bb * 0.8;
+  float total = u1 - u0;
+  float n = max(floor(total / unitW + 0.5), 1.0);
+  float wide = total / n;
+  float fi = clamp(floor((lp.x - u0) / wide), 0.0, n - 1.0);
+  float uc = u0 + (fi + 0.5) * wide;
+  float d = rowUnitShadowSDF(lp, uc, wide * 0.5, depth, seed, fi);
+  if (abs(lp.x - uc) > wide * 0.5 - 1.0) {
+    if (fi > 0.5) d = min(d, rowUnitShadowSDF(lp, uc - wide, wide * 0.5, depth, seed, fi - 1.0));
+    if (fi < n - 0.5) d = min(d, rowUnitShadowSDF(lp, uc + wide, wide * 0.5, depth, seed, fi + 1.0));
+  }
+  return d * 0.82;
+}
+
+float palazziShadowSDF(vec3 p) {
+  float d = 1e5;
+  d = min(d, buildingRowShadowSDF(vec3(p.z, p.y, p.x - 51.0), -105.0, -31.0, 14.0, 11.0, 10.6));
+  d = min(d, buildingRowShadowSDF(vec3(p.z, p.y, -51.0 - p.x), -105.0, -31.0, 14.0, 23.0, 10.4));
+  d = min(d, buildingRowShadowSDF(vec3(p.x, p.y, -105.0 - p.z), 4.0, 66.0, 14.0, 37.0, 10.3));
+  d = min(d, buildingRowShadowSDF(vec3(p.x, p.y, -105.0 - p.z), -66.0, -4.0, 14.0, 41.0, 10.5));
+  d = min(d, buildingRowShadowSDF(vec3(p.z, p.y, p.x - 36.0), -27.0, 58.0, 14.0, 53.0, 10.8));
+  d = min(d, buildingRowShadowSDF(vec3(p.z, p.y, -36.0 - p.x), -27.0, 58.0, 14.0, 59.0, 10.7));
+  d = min(d, buildingRowShadowSDF(vec3(p.x, p.y, p.z - 58.0), -65.0, 65.0, 14.0, 67.0, 10.9));
+  d = min(d, buildingRowShadowSDF(vec3(p.x, p.y, -145.0 - p.z), -14.0, 14.0, 12.0, 73.0, 11.0));
+  return d;
+}
+
+float fountainSDF(vec3 p) {
+  vec2 fq = p.xz - FOUNTAIN_C;
+  float fr = length(fq);
+  float bb = max(max(fr - 6.7, p.y - 11.4), (GROUND_Y - 0.3) - p.y);
+  if (bb > 1.2) return bb * 0.82;
+  vec3 lp = vec3(fq.x, p.y, fq.y);
+  float d = 1e5;
+
+  // Stepped travertine basin and rim.
+  d = min(d, sdCappedCylinderY(lp, 6.15, GROUND_Y - 0.45, GROUND_Y + 0.30));
+  float basin = max(sdCappedCylinderY(lp, 5.38, GROUND_Y, GROUND_Y + 1.10),
+                    -sdCappedCylinderY(lp, 4.82, GROUND_Y - 0.40, GROUND_Y + 1.50));
+  d = min(d, basin);
+  d = min(d, sdTorusY(lp - vec3(0.0, GROUND_Y + 1.10, 0.0), vec2(5.10, 0.16)));
+  // Still water surface.
+  d = min(d, sdCappedCylinderY(lp, FOUNTAIN_INNER_R, GROUND_Y + 0.30, FOUNTAIN_WATER_Y));
+
+  // Central sculpted base (four dolphins supporting the pedestal).
+  d = min(d, sdCappedCylinderY(lp, 2.05, GROUND_Y + 0.20, -0.26));
+  d = min(d, sdCappedConeY(lp, -0.26, 0.55, 1.55, 1.15));
+  d = min(d, sdTorusY(lp - vec3(0.0, 0.52, 0.0), vec2(1.28, 0.16)));
+  for (int i = 0; i < 4; i++) {
+    float a = float(i) * PI * 0.5 + 0.42;
+    float ca = cos(a);
+    float sa = sin(a);
+    vec3 pA = vec3(ca * 0.86, 0.26, sa * 0.86);
+    vec3 pB = vec3(ca * 1.38, 0.44, sa * 1.38);
+    vec3 pC = vec3(ca * 1.63, 0.86, sa * 1.63);
+    vec3 pD = vec3(ca * 1.40, 1.22, sa * 1.40);
+    vec3 pE = vec3(ca * 1.74, 1.28, sa * 1.74);
+    float dol = sdCapsule(lp, pA, pB, 0.29);
+    dol = min(dol, sdCapsule(lp, pB, pC, 0.32));
+    dol = min(dol, sdCapsule(lp, pC, pD, 0.29));
+    dol = min(dol, sdCapsule(lp, pD, pE, 0.21));
+    // tail fluke near the pedestal and a small dorsal fin.
+    vec3 fl = lp - vec3(ca * 0.72, 0.19, sa * 0.72);
+    dol = min(dol, sdEllipsoid(fl, vec3(0.30, 0.16, 0.34)));
+    vec3 fin = lp - vec3(ca * 1.64, 1.07, sa * 1.64);
+    dol = min(dol, sdEllipsoid(fin, vec3(0.13, 0.24, 0.22)));
+    d = min(d, dol);
+  }
+  // Pedestal and cornice.
+  d = min(d, sdBox(lp - vec3(0.0, 1.05, 0.0), vec3(1.04, 0.10, 1.04)));
+  d = min(d, sdTaperBoxY(lp, vec2(0.94), vec2(0.80), 1.14, 2.86));
+  d = min(d, sdBox(lp - vec3(0.0, 3.02, 0.0), vec3(1.04, 0.16, 1.04)));
+
+  // Red-granite obelisk shaft and pyramidion with a small bronze finial.
+  d = min(d, sdTaperBoxY(lp, vec2(0.64), vec2(0.46), 3.18, 9.55));
+  d = min(d, sdTaperBoxY(lp, vec2(0.50), vec2(0.035), 9.55, 10.42));
+  d = min(d, length(lp - vec3(0.0, 10.55, 0.0)) - 0.15);
+  return d * 0.87;
+}
+
+float cafeSDF(vec3 p) {
+  float d = 1e5;
+  for (int i = 0; i < N_CAFES; i++) {
+    vec4 c = CAFES[i];
+    vec2 dxz = p.xz - c.xy;
+    float horiz = length(dxz);
+    float bb = max(horiz - 2.5, max((GROUND_Y - 0.2) - p.y, p.y - (GROUND_Y + 4.0)));
+    if (bb > 1.0) {
+      d = min(d, bb);
+      continue;
+    }
+    vec3 lp = vec3(dxz.x, p.y - GROUND_Y, dxz.y);
+    float canopy = sdCappedConeY(lp, 2.52, 3.46, 1.95, 0.10);
+    float pole = sdCappedCylinderY(lp, 0.065, 0.0, 3.46);
+    float table = sdCappedCylinderY(lp, 0.72, 0.74, 0.84);
+    float ped = sdCappedCylinderY(lp, 0.36, 0.0, 0.74);
+    float chair = 1e5;
+    for (int j = 0; j < 3; j++) {
+      float a = c.z + float(j) * 2.094 + 0.55;
+      vec2 o = vec2(cos(a), sin(a)) * 1.24;
+      vec3 cq = lp - vec3(o.x, 0.0, o.y);
+      float seat = sdBoxRotY(cq, vec3(0.0, 0.46, 0.0), vec3(0.23, 0.045, 0.23), -a);
+      float back = sdBoxRotY(cq, vec3(cos(a) * 0.20, 0.74, sin(a) * 0.20), vec3(0.04, 0.28, 0.22), -a);
+      float legs = sdCappedCylinderY(cq, 0.19, 0.0, 0.46);
+      chair = min(chair, min(seat, min(back, legs)));
+    }
+    float set = min(canopy, min(pole, min(table, min(ped, chair))));
+    d = min(d, set * 0.86);
+  }
+  return d;
+}
+
+float piazzaEnvSDF(vec3 p) {
+  return min(palazziSDF(p), min(fountainSDF(p), cafeSDF(p)));
+}
+
+float piazzaEnvShadowSDF(vec3 p) {
+  float d = palazziShadowSDF(p);
+  d = min(d, fountainSDF(p));
+  d = min(d, cafeSDF(p));
+  return d;
+}
+
+float mapScene(vec3 p) {
+  float ground = (p.y - GROUND_Y) * 0.86;
+  float bounds = sdBox(p - vec3(0.0, 20.0, -10.0), vec3(43.0, 32.0, 42.0));
+  float arch = bounds;
+  if (bounds <= 1.0) {
+    float d = 1e5;
+    float radial = length(p.xz);
 
   // Interior floor: a solid disc just above the ancient foundation.
   if (p.y < 0.15 && radial < R_IN + 4.2) {
@@ -745,7 +976,11 @@ float mapScene(vec3 p) {
     d = min(d, min(leftLeaf, rightLeaf));
   }
 
-  return d * 0.88;
+    arch = d * 0.88;
+  }
+  float d = min(ground, arch);
+  d = min(d, piazzaEnvSDF(p));
+  return d;
 }
 
 // -----------------------------------------------------------------------------
@@ -759,10 +994,8 @@ float mapScene(vec3 p) {
 float mapShadow(vec3 p) {
   float ground = p.y - GROUND_Y;
   float bounds = sdBox(p - vec3(0.0, 20.0, -10.0), vec3(43.0, 32.0, 42.0));
-  if (bounds > 0.8) {
-    return min(ground, bounds);
-  }
-
+  float arch = min(ground, bounds);
+  if (bounds <= 0.8) {
   float outerDrum = sdCappedCylinderY(p, WALL_OUT, GROUND_Y, SPRING);
   float outerDome = sdEllipsoid(p - DOME_C, vec3(WALL_OUT, DOME_OUTER_APEX - SPRING, WALL_OUT));
   outerDome = max(outerDome, SPRING - p.y);
@@ -813,7 +1046,9 @@ float mapShadow(vec3 p) {
     }
   }
 
-  return d * 0.88;
+  arch = d * 0.88;
+  }
+  return min(arch, piazzaEnvShadowSDF(p));
 }
 
 // -----------------------------------------------------------------------------
@@ -822,18 +1057,47 @@ float mapShadow(vec3 p) {
 
 vec3 skyColor(vec3 rd) {
   float up = clamp(rd.y, 0.0, 1.0);
-  vec3 col = mix(uSkyHorizon, uSkyZenith, pow(up, 0.52));
+  vec3 col = mix(uSkyHorizon, uSkyZenith, pow(up, 0.50));
+
+  // Warm afternoon haze pooling along the horizon.
+  float horizon = 1.0 - smoothstep(0.0, 0.22, up);
+  vec3 warm = mix(uSkyHorizon, vec3(0.98, 0.76, 0.52), 0.42);
+  col = mix(col, warm, horizon * 0.50);
 
   float sunAmount = max(dot(rd, uSunDir), 0.0);
-  col += uSunColor * pow(sunAmount, 12.0) * 0.11;
-  col += uSunColor * pow(sunAmount, 380.0) * 1.7;
+  col += uSunColor * pow(sunAmount, 6.0) * 0.10;
+  col += uSunColor * pow(sunAmount, 42.0) * 0.26;
+  col += uSunColor * pow(sunAmount, 600.0) * 2.2;
+  col += uSunColor * pow(sunAmount, 2600.0) * 10.0;
 
-  // Faint high cirrus, kept subordinate to the architecture.
-  if (rd.y > 0.02) {
-    vec2 skyUv = rd.xz / (rd.y + 0.24);
-    float cloud = fbm(vec3(skyUv * 1.6, 2.7), 4);
-    cloud = smoothstep(0.58, 0.78, cloud) * smoothstep(0.02, 0.22, rd.y);
-    col = mix(col, vec3(0.62, 0.64, 0.64) + uSunColor * 0.07, cloud * 0.28);
+  // Layered fair-weather clouds: soft bases and warm sunlit edges.
+  if (rd.y > 0.015) {
+    vec2 skyUv = rd.xz / (rd.y + 0.20);
+    float base = fbm(vec3(skyUv * 1.45, 2.7), 4);
+    float detail = fbm(vec3(skyUv * 3.9 + 2.4, 7.3), 3);
+    float dens = base + detail * 0.26 - 0.02;
+    float cloud = smoothstep(0.54, 0.68, dens) * smoothstep(0.02, 0.15, rd.y);
+    if (cloud > 0.002) {
+      vec2 sunUv = normalize(uSunDir.xz + vec2(1e-4)) * 0.11;
+      float litSample = fbm(vec3((skyUv + sunUv) * 1.45, 2.7), 3);
+      float lit = clamp(0.55 + (base - litSample) * 4.2, 0.10, 1.0);
+      vec3 cShadow = mix(uSkyZenith * 1.12, vec3(0.52, 0.49, 0.50), 0.68);
+      vec3 cLit = uSunColor * 0.90 + vec3(0.30, 0.20, 0.12);
+      vec3 ccol = mix(cShadow, cLit, lit);
+      ccol = mix(ccol, warm, 0.22 * (1.0 - up));
+      col = mix(col, ccol, cloud * 0.78);
+    }
+  }
+
+  // Far rooftops and the Alban hills dissolved in afternoon haze.
+  if (rd.y > -0.01 && rd.y < 0.16) {
+    float az = atan(rd.z, rd.x);
+    float roofLine = 0.022 + 0.011 * sin(az * 3.1 + 0.4) + 0.007 * sin(az * 8.3 + 1.7)
+                   + 0.005 * sin(az * 17.0 + 0.2) + 0.006 * vnoise(vec3(az * 2.2, 3.7, 0.0));
+    roofLine *= 0.60 + 0.40 * smoothstep(-0.8, 0.8, cos(az - 2.4));
+    float mask = smoothstep(roofLine, roofLine + 0.007, rd.y);
+    vec3 farCity = mix(warm * 0.84, vec3(0.43, 0.44, 0.47), 0.40);
+    col = mix(farCity, col, mask);
   }
   return col;
 }
@@ -1144,11 +1408,433 @@ bool insideInterior(vec3 p, vec3 n) {
   return false;
 }
 
+// -----------------------------------------------------------------------------
+// Piazza environment materials
+// -----------------------------------------------------------------------------
+vec3 envStuccoColor(float h) {
+  if (h < 0.17) return vec3(0.300, 0.166, 0.060); // Roman ochre
+  if (h < 0.33) return vec3(0.205, 0.090, 0.040); // burnt sienna
+  if (h < 0.51) return vec3(0.385, 0.315, 0.205); // warm cream
+  if (h < 0.67) return vec3(0.295, 0.145, 0.098); // dusty rose
+  if (h < 0.84) return vec3(0.360, 0.225, 0.075); // pale amber
+  return vec3(0.235, 0.205, 0.130);               // muted grey-olive
+}
+
+vec3 envShutterColor(float h) {
+  if (h < 0.38) return vec3(0.105, 0.155, 0.098);
+  if (h < 0.70) return vec3(0.180, 0.118, 0.068);
+  return vec3(0.170, 0.198, 0.160);
+}
+
+bool fountainMaterial(vec3 p, vec3 n, out vec3 albedo, out float roughness, out float metalness) {
+  albedo = vec3(0.4);
+  roughness = 0.8;
+  metalness = 0.0;
+  vec2 fq = p.xz - FOUNTAIN_C;
+  float fr = length(fq);
+  if (fr > 7.1 || p.y < GROUND_Y + 0.02 || p.y > 11.4) return false;
+  float y = p.y;
+
+  // Still water of the basin.
+  if (abs(y - FOUNTAIN_WATER_Y) < 0.085 && fr < FOUNTAIN_INNER_R - 0.01) {
+    albedo = vec3(0.018, 0.042, 0.040);
+    roughness = 0.055;
+    metalness = 0.0;
+    return true;
+  }
+  // Small gilded bronze finial on the pyramidion.
+  if (y > 10.38) {
+    albedo = mix(vec3(0.32, 0.24, 0.09), vec3(0.46, 0.35, 0.13), fbm(p * 4.0, 2));
+    roughness = 0.34;
+    metalness = 0.70;
+    return true;
+  }
+  // Red-granite obelisk shaft with weathered carving bands.
+  if (y > 3.12 && fr < 1.08) {
+    vec3 c = mix(vec3(0.150, 0.068, 0.052), vec3(0.285, 0.145, 0.105), fbm(p * 1.3, 3));
+    c = mix(c, vec3(0.105, 0.058, 0.046), smoothstep(0.58, 0.84, fbm(vec3(p.x * 2.2, p.y * 0.32, p.z * 2.2), 3)) * 0.45);
+    float gu = abs(n.x) > abs(n.z) ? fq.y : fq.x;
+    float rowId = floor(y / 0.52);
+    float cellU = fract(gu * 4.4 + rowId * 0.37);
+    float mark = smoothstep(0.36, 0.50, vnoise(vec3(cellU * 7.0, fract(y / 0.52) * 4.0 + rowId, 2.0)));
+    float glyphZone = smoothstep(3.55, 3.75, y) * smoothstep(9.35, 9.15, y) * smoothstep(0.86, 0.72, abs(gu));
+    c = mix(c, c * 0.55, mark * glyphZone * 0.65);
+    albedo = c;
+    roughness = 0.48;
+    return true;
+  }
+  // Pedestal block, cornice and mouldings.
+  if (y > 1.02 && fr < 1.38) {
+    vec3 stone = mix(vec3(0.335, 0.305, 0.245), vec3(0.490, 0.445, 0.350), fbm(p * 1.8, 3));
+    if (abs(y - 1.04) < 0.09 || abs(y - 3.03) < 0.07) stone *= 0.80;
+    float panel = smoothstep(0.55, 0.42, abs(y - 2.05));
+    stone = mix(stone, stone * 0.90, panel * 0.35);
+    albedo = stone;
+    roughness = 0.72;
+    return true;
+  }
+  // Travertine basin, rim, steps, dolphins and plinth: algae and wet stone.
+  vec3 st = mix(vec3(0.300, 0.272, 0.215), vec3(0.470, 0.425, 0.335), fbm(p * 1.45 + 2.0, 3));
+  float damp = smoothstep(GROUND_Y + 1.65, FOUNTAIN_WATER_Y, y);
+  st = mix(st, vec3(0.110, 0.125, 0.080), damp * 0.62);
+  st *= 0.84 + 0.24 * fbm(vec3(p.x * 3.0, p.y * 0.7, p.z * 3.0), 3);
+  float joint = smoothstep(0.94, 0.995, abs(fract(atan(fq.y, fq.x) * 4.5) - 0.5) * 2.0);
+  float rimTop = smoothstep(0.08, 0.0, abs(y - (GROUND_Y + 1.10)));
+  st *= 1.0 - rimTop * joint * 0.24;
+  albedo = st;
+  roughness = mix(0.86, 0.44, damp);
+  return true;
+}
+
+bool cafeMaterial(vec3 p, vec3 n, out vec3 albedo, out float roughness, out float metalness) {
+  albedo = vec3(0.4);
+  roughness = 0.7;
+  metalness = 0.0;
+  if (p.y < GROUND_Y + 0.04) return false;
+  for (int i = 0; i < N_CAFES; i++) {
+    vec4 c = CAFES[i];
+    vec2 dxz = p.xz - c.xy;
+    float r = length(dxz);
+    if (r > 2.3) continue;
+    float ly = p.y - GROUND_Y;
+    if (ly > 3.75) continue;
+    if (r < 0.22 && ly > 0.84) {
+      albedo = vec3(0.060, 0.058, 0.060);
+      roughness = 0.42;
+      metalness = 0.55;
+      return true;
+    }
+    if (ly > 2.44) {
+      vec2 dir = vec2(cos(c.z), sin(c.z));
+      float s = dot(dxz, dir) / 0.31;
+      float stripe = step(0.5, fract(s));
+      vec3 cA;
+      vec3 cB;
+      if (c.w < 0.5) { cA = vec3(0.575, 0.525, 0.405); cB = vec3(0.345, 0.215, 0.100); }
+      else if (c.w < 1.5) { cA = vec3(0.520, 0.500, 0.400); cB = vec3(0.205, 0.280, 0.170); }
+      else { cA = vec3(0.555, 0.495, 0.400); cB = vec3(0.345, 0.125, 0.100); }
+      albedo = mix(cA, cB, stripe) * (0.86 + 0.20 * fbm(p * 2.6, 2));
+      roughness = 0.82;
+      return true;
+    }
+    if (r < 0.88 && ly > 0.70) {
+      albedo = mix(vec3(0.52, 0.49, 0.42), vec3(0.71, 0.66, 0.56), fbm(p * 4.0, 2));
+      roughness = 0.32;
+      return true;
+    }
+    if (r < 0.5 && ly < 0.74) {
+      albedo = vec3(0.060, 0.058, 0.060);
+      roughness = 0.46;
+      metalness = 0.55;
+      return true;
+    }
+    albedo = mix(vec3(0.075, 0.062, 0.052), vec3(0.165, 0.112, 0.070), fbm(p * 3.0, 2));
+    roughness = 0.62;
+    metalness = 0.22;
+    return true;
+  }
+  return false;
+}
+
+bool buildingRowMaterial(vec3 lp, float u0, float u1, float depth, float seed, float unitW, vec3 n, out vec3 albedo, out float roughness, out float metalness) {
+  albedo = vec3(0.4);
+  roughness = 0.8;
+  metalness = 0.0;
+  if (lp.z < -0.64 || lp.z > depth + 0.76 || lp.y < GROUND_Y + 0.04 || lp.y > GROUND_Y + 24.6) return false;
+  if (lp.x < u0 - 0.6 || lp.x > u1 + 0.6) return false;
+  float total = u1 - u0;
+  float nU = max(floor(total / unitW + 0.5), 1.0);
+  float wide = total / nU;
+  float fi = clamp(floor((lp.x - u0) / wide), 0.0, nU - 1.0);
+  float uc = u0 + (fi + 0.5) * wide;
+  float halfW = wide * 0.5;
+  float lx = lp.x - uc;
+  float w = lp.z;
+  float topY = GROUND_Y + rowUnitHeight(seed, fi);
+  if (lp.y > topY + 6.2) return false;
+  float yRel = lp.y - GROUND_Y;
+  float unitRnd = hash12(vec2(seed * 1.91 + 0.7, fi * 4.73 + 2.2));
+  float colW = wide / 3.0;
+
+  // Chimney stacks and caps above the roof.
+  float chA = rowUnitChimney(seed, fi);
+  float chU = (chA - 0.5) * halfW * 1.15;
+  float chW = depth * mix(0.34, 0.68, chA);
+  if (abs(lx - chU) < 0.62 && abs(w - chW) < 0.56 && lp.y > topY + 2.10) {
+    vec3 cc = mix(vec3(0.27, 0.150, 0.085), vec3(0.43, 0.255, 0.160), fbm(lp * 1.9, 2));
+    if (lp.y > topY + 4.48) cc *= 0.76;
+    albedo = cc * (0.86 + 0.18 * fbm(lp * 3.2, 2));
+    roughness = 0.86;
+    return true;
+  }
+
+  // Roof zone: terracotta pantiles, eaves and cornice.
+  if (lp.y > topY + 0.30) {
+    if (lp.y < topY + 0.58 && w < 0.25) {
+      vec3 cor = mix(vec3(0.31, 0.275, 0.215), vec3(0.47, 0.42, 0.325), fbm(lp * 1.6, 2));
+      cor *= 0.86 + 0.12 * smoothstep(topY + 0.32, topY + 0.54, lp.y);
+      albedo = cor;
+      roughness = 0.78;
+      return true;
+    }
+    float tone = hash12(vec2(floor((lx + 40.0) / 0.64), floor(w / 1.25) + seed * 3.0 + fi * 17.0));
+    vec3 tc = mix(vec3(0.225, 0.086, 0.040), vec3(0.430, 0.188, 0.078), tone);
+    float ribs = 0.5 + 0.5 * cos((lx + 40.0) * 10.2);
+    tc *= 0.85 + 0.17 * ribs;
+    float courses = smoothstep(0.84, 1.0, fract(w / 1.35 + 0.25));
+    tc *= 1.0 - courses * 0.16;
+    float moss = smoothstep(0.60, 0.82, fbm(vec3(lx * 0.5, 1.5, w * 0.5) + seed, 3));
+    tc = mix(tc, vec3(0.215, 0.215, 0.145), moss * 0.22);
+    tc *= 0.82 + 0.26 * fbm(lp * 1.3, 2);
+    albedo = tc;
+    roughness = 0.86;
+    return true;
+  }
+
+  // Eave cornice band just under the roof.
+  if (lp.y > topY - 0.62) {
+    float dent = 0.5 + 0.5 * cos(lx * 15.0);
+    vec3 corn = mix(vec3(0.30, 0.265, 0.205), vec3(0.46, 0.405, 0.310), dent * 0.45 + 0.30 * fbm(lp * 2.0, 2));
+    if (lp.y < topY - 0.42) corn *= 0.80;
+    albedo = corn;
+    roughness = 0.78;
+    return true;
+  }
+
+  // Stucco palette with weathering.
+  vec3 base = envStuccoColor(unitRnd);
+  float broad = fbm(vec3(lp.x * 0.50, lp.y * 0.36, seed + 1.7), 3);
+  base *= 0.82 + 0.28 * broad;
+  float streak = fbm(vec3(lp.x * 1.9, lp.y * 0.17, seed + 7.3), 4);
+  base = mix(base, base * vec3(0.77, 0.75, 0.71), smoothstep(0.54, 0.80, streak) * 0.34);
+  float wearPatch = smoothstep(0.67, 0.84, fbm(vec3(lp.x * 0.65, lp.y * 0.65, seed + 11.0), 3));
+  base = mix(base, vec3(0.29, 0.235, 0.175) * (0.8 + 0.3 * broad), wearPatch * 0.28);
+  base *= mix(0.60, 1.0, smoothstep(0.0, 3.4, yRel));
+
+  // Exposed party walls at the row ends: plain weathered stucco.
+  if (abs(lp.x - u0) < 0.14 || abs(lp.x - u1) < 0.14) {
+    vec3 sw = base * (0.88 + 0.14 * broad);
+    sw *= 0.82 + 0.28 * fbm(vec3(lp.z * 0.8, lp.y * 0.5, seed + 3.0), 3);
+    float damp2 = smoothstep(2.6, 0.0, yRel);
+    sw = mix(sw, sw * vec3(0.70, 0.68, 0.62), damp2 * 0.35);
+    albedo = sw;
+    roughness = 0.84;
+    return true;
+  }
+
+  // ---------------- Ground floor ----------------
+  if (yRel < 3.98) {
+    float cu = (lx + halfW) / colW;
+    float ccl = clamp(cu, 0.0, 2.999);
+    float colIdx = floor(ccl);
+    float colC = (colIdx + 0.5) * colW - halfW;
+    float du = lx - colC;
+    bool centerCol = abs(colIdx - 1.0) < 0.5;
+    vec3 gcol = base;
+
+    // Some palazzi have a rusticated travertine ground storey.
+    if (unitRnd < 0.44) {
+      vec2 bs = vec2(lx + 40.0, yRel);
+      float row = floor(bs.y / 0.50);
+      bs.x += 0.55 * mod(row, 2.0);
+      vec2 cell = floor(bs / vec2(1.12, 0.50));
+      vec2 f2 = fract(bs / vec2(1.12, 0.50));
+      float aa = 1.0 - smoothstep(0.25, 0.6, max(fwidth(cell.x), fwidth(cell.y)));
+      vec3 stn = mix(vec3(0.285, 0.255, 0.200), vec3(0.455, 0.410, 0.328), mix(0.5, hash12(cell + 3.1), aa));
+      stn *= 0.86 + 0.20 * fbm(vec3(lx * 1.3, yRel * 1.1, seed + 2.0), 3);
+      float jx = smoothstep(0.01, 0.055, min(f2.x, 1.0 - f2.x));
+      float jy = smoothstep(0.015, 0.075, min(f2.y, 1.0 - f2.y));
+      stn *= mix(1.0, 0.66 + 0.34 * (jx * jy), mix(0.55, 1.0, aa));
+      gcol = mix(gcol, stn, 0.92);
+    }
+    // Travertine plinth at pavement level.
+    if (yRel < 0.72) {
+      vec3 pl = mix(vec3(0.27, 0.24, 0.19), vec3(0.42, 0.375, 0.295), fbm(lp * 2.0, 2));
+      pl *= 0.82 + 0.18 * smoothstep(0.0, 0.25, yRel);
+      gcol = pl;
+    }
+
+    if (centerCol) {
+      // Arched portone with a marble surround and panelled timber doors.
+      float dw = 1.06;
+      float springY = 2.42;
+      float doorD = (yRel < springY) ? abs(du) - dw : length(vec2(du, yRel - springY)) - dw;
+      float frame = smoothstep(0.0, 0.05, doorD) * (1.0 - smoothstep(0.20, 0.27, doorD));
+      if (doorD < 0.0) {
+        if (yRel < 0.16) {
+          albedo = mix(vec3(0.34, 0.305, 0.245), vec3(0.48, 0.43, 0.34), fbm(lp * 3.0, 2));
+          roughness = 0.66;
+          return true;
+        }
+        vec3 wood = mix(vec3(0.105, 0.058, 0.032), vec3(0.205, 0.118, 0.060), fbm(lp * 3.2, 3));
+        float planks = 0.5 + 0.5 * cos(lx * 26.0);
+        wood *= 0.86 + 0.16 * planks;
+        float split = smoothstep(0.035, 0.0, abs(du));
+        float panelRows = smoothstep(0.045, 0.0, abs(fract(yRel / 0.82 + 0.15) - 0.5));
+        wood *= 1.0 - max(split, panelRows * 0.8) * 0.55;
+        albedo = wood;
+        roughness = 0.60;
+        return true;
+      }
+      if (frame > 0.35) {
+        vec3 fr = mix(vec3(0.34, 0.305, 0.245), vec3(0.49, 0.435, 0.345), fbm(lp * 2.4, 2));
+        albedo = fr;
+        roughness = 0.70;
+        return true;
+      }
+    } else {
+      // Shop front: framed window, dark interior and a striped awning band.
+      float sD = sdBox2(vec2(du, yRel - 2.02), vec2(0.98, 0.96));
+      float sFrame = smoothstep(0.0, 0.05, sD) * (1.0 - smoothstep(0.15, 0.22, sD));
+      if (sD < 0.0) {
+        vec3 shop = mix(vec3(0.024, 0.030, 0.038), vec3(0.135, 0.085, 0.042), smoothstep(2.75, 1.25, yRel) * 0.70);
+        shop += vec3(0.085, 0.052, 0.022) * smoothstep(0.58, 0.88, vnoise(vec3(lx * 3.1, yRel * 5.2, seed)));
+        albedo = shop;
+        roughness = 0.17;
+        metalness = 0.0;
+        return true;
+      }
+      if (sFrame > 0.35) {
+        albedo = mix(vec3(0.14, 0.095, 0.060), vec3(0.28, 0.21, 0.135), fbm(lp * 2.2, 2));
+        roughness = 0.62;
+        return true;
+      }
+    }
+
+    // Striped awning band painted over some shopfronts.
+    float awnHash = hash12(vec2(seed * 2.7 + 1.1, fi * 6.1 + 3.3));
+    float awnMask = step(0.24, awnHash);
+    float awnY = smoothstep(3.06, 3.14, yRel) * smoothstep(3.66, 3.56, yRel);
+    float awnU = smoothstep(1.34, 1.20, abs(du));
+    if (awnMask > 0.5 && awnY * awnU > 0.5) {
+      float stripe = step(0.5, fract((lx + 40.0) / 0.30));
+      vec3 aCol;
+      vec3 bCol;
+      if (awnHash < 0.50) { aCol = vec3(0.560, 0.515, 0.405); bCol = vec3(0.330, 0.205, 0.095); }
+      else if (awnHash < 0.75) { aCol = vec3(0.515, 0.495, 0.400); bCol = vec3(0.195, 0.265, 0.165); }
+      else { aCol = vec3(0.545, 0.490, 0.400); bCol = vec3(0.335, 0.120, 0.095); }
+      vec3 ac = mix(aCol, bCol, stripe) * (0.85 + 0.22 * fbm(lp * 2.6, 2));
+      float edgeShade = mix(0.66, 1.0, smoothstep(3.10, 3.66, yRel));
+      albedo = ac * edgeShade;
+      roughness = 0.82;
+      return true;
+    }
+    albedo = gcol;
+    roughness = 0.82;
+    return true;
+  }
+
+  // ---------------- Upper floors: windows, shutters, sills ----------------
+  float fy = (yRel - 4.02) / 3.12;
+  float floorIdx = floor(fy);
+  float f = fract(fy);
+  float cu = (lx + halfW) / colW;
+  float ccl = clamp(cu, 0.0, 2.999);
+  float colIdx = floor(ccl);
+  float colC = (colIdx + 0.5) * colW - halfW;
+  float du = lx - colC;
+  float fyPhys = (f - 0.5) * 3.12;
+
+  // String course at each storey.
+  if (abs(fyPhys) > 1.40) {
+    vec3 sc = mix(vec3(0.45, 0.41, 0.33), vec3(0.63, 0.57, 0.46), fbm(lp * 2.2, 2));
+    albedo = mix(base, sc, 0.55);
+    roughness = 0.80;
+    return true;
+  }
+
+  // Window opening (recessed look painted through the frame and reveal).
+  float win = (1.0 - smoothstep(0.53, 0.58, abs(du))) * (1.0 - smoothstep(0.85, 0.90, abs(fyPhys)));
+  float frameOuter = (1.0 - smoothstep(0.71, 0.77, abs(du))) * (1.0 - smoothstep(1.02, 1.08, abs(fyPhys)));
+
+  float cellSeed = seed * 2.3 + fi * 11.7 + colIdx * 3.9;
+  float winRnd = hash12(vec2(cellSeed, floorIdx * 5.1 + 3.3));
+  float shutRnd = hash12(vec2(cellSeed + 4.2, floorIdx * 7.7 + 1.9));
+  vec3 trimCol = mix(base * 1.16 + vec3(0.025, 0.022, 0.016), vec3(0.43, 0.38, 0.295), 0.35);
+  trimCol *= 0.86 + 0.20 * fbm(lp * 2.4, 2);
+
+  // Sill slab below the window.
+  if (abs(du) < 0.74 && fyPhys < -0.88 && fyPhys > -1.04) {
+    albedo = trimCol * (0.94 + 0.08 * smoothstep(-1.04, -0.88, fyPhys));
+    roughness = 0.72;
+    return true;
+  }
+  if (frameOuter > 0.5 && win < 0.5) {
+    albedo = trimCol;
+    roughness = 0.76;
+    return true;
+  }
+  if (win > 0.5) {
+    // Closed outer shutters or dark glazing with folded open shutters.
+    vec3 shCol = envShutterColor(shutRnd) * (0.82 + 0.24 * fbm(lp * 2.6, 2));
+    float slats = 0.5 + 0.5 * sin(fyPhys * 76.295);
+    if (winRnd < 0.30) {
+      vec3 sc = shCol * (0.88 + 0.14 * slats);
+      sc *= 1.0 - smoothstep(0.035, 0.0, abs(du)) * 0.45;
+      albedo = sc;
+      roughness = 0.76;
+      return true;
+    }
+    // Glass: deep interior with hint of curtains and sky-reflection tone.
+    vec3 glass = mix(vec3(0.028, 0.038, 0.048), vec3(0.075, 0.082, 0.086), smoothstep(0.35, 0.85, vnoise(vec3(lx * 1.8, fyPhys * 1.2, cellSeed))));
+    float curtain = smoothstep(0.25, 0.0, abs(du + 0.34)) + smoothstep(0.25, 0.0, abs(du - 0.34));
+    glass = mix(glass, vec3(0.34, 0.31, 0.25), clamp(curtain, 0.0, 1.0) * 0.35 * step(0.5, winRnd));
+    float mull = smoothstep(0.035, 0.008, abs(du)) + smoothstep(0.03, 0.008, abs(fyPhys));
+    glass = mix(glass, vec3(0.42, 0.39, 0.33), min(mull, 1.0) * 0.75);
+    albedo = glass;
+    roughness = 0.16;
+    return true;
+  }
+  // Open shutters folded against the wall beside the opening.
+  if (winRnd >= 0.30 && shutRnd < 0.72) {
+    float sideD = abs(du);
+    float openShut = smoothstep(0.58, 0.62, sideD) * (1.0 - smoothstep(0.86, 0.90, sideD))
+                   * (1.0 - smoothstep(0.84, 0.88, abs(fyPhys)));
+    if (openShut > 0.5 && (shutRnd < 0.42 || du < 0.0)) {
+      vec3 shCol2 = envShutterColor(shutRnd) * (0.80 + 0.22 * fbm(lp * 2.6, 2));
+      float slats2 = 0.5 + 0.5 * sin(fyPhys * 76.295);
+      albedo = shCol2 * (0.88 + 0.14 * slats2);
+      roughness = 0.76;
+      return true;
+    }
+  }
+  albedo = base;
+  roughness = 0.82;
+  return true;
+}
+
+bool piazzaEnvMaterial(vec3 p, vec3 n, out vec3 albedo, out float roughness, out float metalness) {
+  if (cafeMaterial(p, n, albedo, roughness, metalness)) return true;
+  if (fountainMaterial(p, n, albedo, roughness, metalness)) return true;
+  if (buildingRowMaterial(vec3(p.z, p.y, p.x - 51.0), -105.0, -31.0, 14.0, 11.0, 10.6, n, albedo, roughness, metalness)) return true;
+  if (buildingRowMaterial(vec3(p.z, p.y, -51.0 - p.x), -105.0, -31.0, 14.0, 23.0, 10.4, n, albedo, roughness, metalness)) return true;
+  if (buildingRowMaterial(vec3(p.x, p.y, -105.0 - p.z), 4.0, 66.0, 14.0, 37.0, 10.3, n, albedo, roughness, metalness)) return true;
+  if (buildingRowMaterial(vec3(p.x, p.y, -105.0 - p.z), -66.0, -4.0, 14.0, 41.0, 10.5, n, albedo, roughness, metalness)) return true;
+  if (buildingRowMaterial(vec3(p.z, p.y, p.x - 36.0), -27.0, 58.0, 14.0, 53.0, 10.8, n, albedo, roughness, metalness)) return true;
+  if (buildingRowMaterial(vec3(p.z, p.y, -36.0 - p.x), -27.0, 58.0, 14.0, 59.0, 10.7, n, albedo, roughness, metalness)) return true;
+  if (buildingRowMaterial(vec3(p.x, p.y, p.z - 58.0), -65.0, 65.0, 14.0, 67.0, 10.9, n, albedo, roughness, metalness)) return true;
+  if (buildingRowMaterial(vec3(p.x, p.y, -145.0 - p.z), -14.0, 14.0, 12.0, 73.0, 11.0, n, albedo, roughness, metalness)) return true;
+  return false;
+}
+
 void materialAt(vec3 p, vec3 n, out vec3 albedo, out float roughness, out float metalness, out bool interior) {
   float r = length(p.xz);
   interior = false;
   roughness = 0.74;
   metalness = 0.0;
+
+  // Palazzi, cafés and the obelisk fountain of Piazza della Rotonda.
+  {
+    vec3 envc;
+    float envr;
+    float envm;
+    if (piazzaEnvMaterial(p, n, envc, envr, envm)) {
+      albedo = envc;
+      roughness = envr;
+      metalness = envm;
+      return;
+    }
+  }
 
   // The cobbled piazza.
   if (p.y < GROUND_Y + 0.10) {
@@ -1170,10 +1856,48 @@ void materialAt(vec3 p, vec3 n, out vec3 albedo, out float roughness, out float 
     stone *= 0.91 + 0.13 * fbm(p * 0.22 + 5.0, 3);
     float damp = smoothstep(0.67, 0.83, fbm(p * 0.35 + 8.0, 3));
     stone = mix(stone, stone * 0.70 + vec3(0.012, 0.014, 0.012), damp * 0.24);
+
+    // Pale travertine apron encircling the fountain.
+    vec2 fq0 = p.xz - FOUNTAIN_C;
+    float fr0 = length(fq0);
+    float ringMask = smoothstep(6.05, 6.24, fr0) * (1.0 - smoothstep(7.16, 7.36, fr0));
+    if (ringMask > 0.01) {
+      float ang = atan(fq0.y, fq0.x);
+      float radialJoint = smoothstep(0.43, 0.49, abs(fract(ang / TAU * 28.0) - 0.5));
+      float ringJoint = smoothstep(0.42, 0.48, abs(fract((fr0 - 6.05) / 0.44) - 0.5));
+      float jointR = max(radialJoint, ringJoint);
+      vec3 trav = mix(vec3(0.365, 0.345, 0.290), vec3(0.560, 0.520, 0.430), fbm(p * 1.5, 3));
+      trav *= 0.86 + 0.20 * fbm(p * 3.0, 2);
+      trav = mix(trav * 0.70, trav, 1.0 - jointR * 0.55);
+      stone = mix(stone, trav, ringMask);
+    }
+
+    // Slab pavements along the palazzi frontages, with a pale kerb.
+    if (p.z > -106.0 && p.z < -30.0 && abs(p.x) < 52.0) {
+      float swD = min(51.0 - abs(p.x), p.z + 105.16);
+      if (swD < 2.0) {
+        float walk = 1.0 - smoothstep(1.36, 1.56, swD);
+        if (walk > 0.01) {
+          vec2 slab = abs(fract(vec2(p.x, p.z) / vec2(1.24, 0.92)) - 0.5);
+          float sj = smoothstep(0.42, 0.49, max(slab.x, slab.y));
+          vec3 wp = mix(vec3(0.345, 0.330, 0.292), vec3(0.530, 0.498, 0.425), fbm(p * 1.9, 2));
+          wp *= 0.86 + 0.2 * vnoise(p * 3.0);
+          wp = mix(wp * 0.74, wp, 1.0 - sj * 0.5);
+          stone = mix(stone, wp, walk);
+        }
+        float curb = smoothstep(1.42, 1.53, swD) * (1.0 - smoothstep(1.58, 1.74, swD));
+        stone = mix(stone, vec3(0.475, 0.448, 0.386), curb * 0.55);
+      }
+    }
+    // Fine spray keeps the setts damp around the basin.
+    float spray = smoothstep(6.0, 7.6, fr0) * (1.0 - smoothstep(8.0, 11.5, fr0));
+    damp = max(damp, spray * 0.55);
+
     albedo = stone;
     // Foot-polished and slightly damp setts throw a weak, broken highlight.
     float polish = smoothstep(0.40, 0.78, fbm(p * 0.55 + 11.0, 3));
     roughness = mix(0.95, 0.46, max(damp * 0.55, polish * 0.22));
+    roughness = mix(roughness, 0.80, ringMask * 0.35);
     return;
   }
 
@@ -1544,12 +2268,12 @@ float oculusSunGate(vec3 p) {
 float softShadow(vec3 ro, vec3 rd, float tmin, float tmax, float k) {
   float result = 1.0;
   float t = tmin;
-  for (int i = 0; i < 38; i++) {
+  for (int i = 0; i < 40; i++) {
     vec3 p = ro + rd * t;
     float h = mapShadow(p);
     if (h < 0.0018) return 0.0;
     result = min(result, k * h / max(t, 0.1));
-    t += clamp(h * 0.76, 0.018, 0.85);
+    t += clamp(h * 0.76, 0.020, 1.20);
     if (result < 0.002 || t > tmax) break;
   }
   return clamp(result, 0.0, 1.0);
@@ -1644,6 +2368,9 @@ vec3 shadeSurface(vec3 p, vec3 n, vec3 ro, vec3 rd, float t, float insideCamera)
   bool interior;
   materialAt(p, n, albedo, roughness, metalness, interior);
 
+  bool waterPlane = !interior && abs(p.y - FOUNTAIN_WATER_Y) < 0.09 &&
+                    length(p.xz - FOUNTAIN_C) < FOUNTAIN_INNER_R + 0.05;
+
   bool exposedRoofPlane = !interior && p.z < -27.6 && p.z > -41.3 &&
                           p.y > ENT_Y1 + 0.22 && n.y > 0.22;
   if (exposedRoofPlane) {
@@ -1698,10 +2425,18 @@ vec3 shadeSurface(vec3 p, vec3 n, vec3 ro, vec3 rd, float t, float insideCamera)
     }
   }
 
+  if (waterPlane) {
+    vec2 rq = p.xz - FOUNTAIN_C;
+    float rr = length(rq) + 0.0001;
+    vec2 wdir = vec2(0.035 * sin(p.x * 9.0 + p.z * 4.0), 0.035 * cos(p.z * 10.0 - p.x * 3.0));
+    wdir += (rq / rr) * 0.022 * cos(rr * 14.0);
+    n = normalize(vec3(wdir.x, 1.0, wdir.y));
+  }
+
   // Add procedural stone relief. Positions are in metres, so frequencies are
   // chosen from the real grain size of granite, travertine, brick and plaster.
   // Fade the high-frequency normals out with distance to avoid shimmering.
-  if (metalness < 0.5) {
+  if (metalness < 0.5 && !waterPlane) {
     float viewDistance = length(p - uCameraPos);
     float bumpFade = interior
       ? 1.0 - smoothstep(26.0, 75.0, viewDistance)
@@ -1850,6 +2585,12 @@ vec3 shadeSurface(vec3 p, vec3 n, vec3 ro, vec3 rd, float t, float insideCamera)
   float ambStrength = uAmbientStrength * (interior ? 1.04 : 1.0);
   vec3 ambient = albedo * skyAmbient * ao * ambStrength;
 
+  if (!interior) {
+    float upF = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+    ambient += albedo * mix(vec3(0.195, 0.150, 0.105), vec3(0.115, 0.125, 0.150), upF)
+             * (0.42 + 0.58 * (1.0 - shadow)) * ao * 0.62;
+  }
+
   if (interior) {
     float upward = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 bounce = mix(vec3(0.26, 0.18, 0.115), vec3(0.12, 0.15, 0.18), upward);
@@ -1872,9 +2613,22 @@ vec3 shadeSurface(vec3 p, vec3 n, vec3 ro, vec3 rd, float t, float insideCamera)
 
   vec3 color = diffuse + specular + ambient;
 
+  if (waterPlane) {
+    vec3 R = reflect(-V, n);
+    R.y = abs(R.y) + 0.03;
+    R = normalize(R);
+    vec3 env = skyColor(R) * vec3(0.88, 0.90, 0.92);
+    float fres = 0.04 + 0.96 * pow(1.0 - NdotV, 5.0);
+    color = mix(color, env, clamp(fres * 0.85 + 0.10, 0.0, 0.92));
+  }
+
   // A breath of copper-red bounce from the brick drum, exterior only.
   if (!interior) {
     color += albedo * vec3(0.11, 0.055, 0.025) * ao * 0.16;
+  }
+  // Warm ground bounce keeps shaded palazzi and the piazza legible.
+  if (!interior && !waterPlane) {
+    color += albedo * vec3(0.105, 0.080, 0.052) * ao * 0.36 * (1.0 - clamp(n.y, 0.0, 1.0) * 0.65);
   }
 
   // The porch is a deep, open-air shade; bounced light from the piazza keeps
@@ -1901,7 +2655,7 @@ vec3 shadeSurface(vec3 p, vec3 n, vec3 ro, vec3 rd, float t, float insideCamera)
 
   // Atmospheric depth outside only.
   if (!interior) {
-    float fog = 1.0 - exp(-pow(t * 0.0062, 2.1));
+    float fog = 1.0 - exp(-pow(t * 0.0052, 2.1));
     vec3 haze = mix(uSkyHorizon, uSkyZenith, 0.15) * 0.85;
     color = mix(color, haze, clamp(fog, 0.0, 0.52));
   }

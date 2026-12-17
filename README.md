@@ -1,10 +1,10 @@
-# Pantheon, Parthenon & Babel — Signed Distance Field Studies
+# Five Monuments — Signed Distance Field Studies
 
-Three real-time ray-marched reconstructions — the Pantheon in Rome, the Parthenon in Athens and the Tower of Babel on the plain of Shinar — built with Vue 3 and WebGL2. The architecture is drawn from signed distance fields (SDFs); there are no imported meshes or bitmap assets in the scenes.
+Five real-time ray-marched reconstructions — the Pantheon in Rome, the Parthenon in Athens, the Tower of Babel on the plain of Shinar, the Lighthouse of Alexandria (Pharos) and the Eiffel Tower in Paris — built with Vue 3 and WebGL2. The architecture is drawn from signed distance fields (SDFs); there are no imported meshes or bitmap assets in the scenes.
 
 **Live:** https://hdlopesrocha.github.io/sdf-buildings/
 
-Use the *Pantheon / Parthenon / Babel* switch below the title to move between the three monuments.
+The main page is a landing page presenting each monument with a short description and an *Enter the scene* button. Inside a scene, use the *All scenes* link to return to the landing page, or the monument tabs below the title to switch directly between the five scenes.
 
 ## Run it
 
@@ -22,13 +22,17 @@ npm run preview
 
 The app requires WebGL2 with hardware acceleration. If WebGL2 is unavailable, a clear error screen is shown.
 
-Shareable camera links: `?view=rotunda&sun=0.45`, `?scene=parthenon&view=east&sun=0.45` and `?scene=babel&view=river&sun=0.45`. Sunlight is `0`–`1`.
+Shareable camera links: `?view=rotunda&sun=0.45`, `?scene=parthenon&view=east&sun=0.45`, `?scene=babel&view=river&sun=0.45`, `?scene=pharos&view=harbour&sun=0.45` and `?scene=eiffel&view=seine&sun=0.45`. Sunlight is `0`–`1`.
 
 Pantheon views: `facade`, `piazza`, `aerial`, `portico`, `columns`, `rotunda`, `apse`, `oculus`.
 
 Parthenon views: `east`, `west`, `corner`, `colonnade`, `pediment`, `metopes`, `cella`, `athena`.
 
 Babel views: `approach`, `river`, `gate`, `arcade`, `ramp`, `summit`, `city`, `aerial`.
+
+Pharos views: `approach`, `harbour`, `base`, `gallery`, `lantern`, `statue`, `city`, `aerial`.
+
+Eiffel Tower views: `approach`, `seine`, `base`, `first`, `second`, `summit`, `city`, `aerial`.
 
 ## What is modelled
 
@@ -74,6 +78,38 @@ The third scene is a new interpretation of the Tower of Babel, synthesising the 
 
 No trace of the biblical tower survives, so the reconstruction is necessarily interpretive. Its massing follows the measurable form of Mesopotamian ziggurats, while the helical ramp, summit shrine, glazed portal and construction hoist are an imaginative synthesis of later reconstructions and surviving Babylonian glazed architecture.
 
+### The Lighthouse of Alexandria (Pharos)
+
+The fourth scene reconstructs the Pharos as a Hellenistic three-tier limestone tower on a rocky islet in the harbour of Alexandria:
+
+- A battered square lower tier on a limestone precinct, with pink-granite corner quoins, plinth, door, cornices and rows of blind arched windows
+- An octagonal middle tier with its windows, cornices and balustraded gallery
+- A cylindrical upper tier with sixteen fluting ribs and eight tall windows
+- An open lantern ringed by eight columns, carrying a bronze brazier and a procedural fire beneath a terracotta pyramidal roof
+- A gilded statue of Helios with raised torch and rayed crown at the summit
+- A low limestone precinct wall with crenellations, bastions and gate, a rocky apron of weathered limestone, date palms and townsfolk
+- A causeway on arched spandrel walls connecting the islet to the mainland quay, with Alexandrian whitewashed houses, terracotta roofs and dark windows
+- Five sailing boats with billowed square sails in the harbour, a turquoise-green Mediterranean with wind ripples, Fresnel reflections, sun glitter and shore foam, and a layered fair-weather sky
+
+The Pharos is a reconstruction based on literary descriptions and coins, since the building itself is lost; its three-tier massing, gallery, lantern and crowning statue follow the traditional account, while the masonry, landscape and harbour details are interpretive.
+
+### The Eiffel Tower
+
+The fifth scene reconstructs the Eiffel Tower at golden hour above the Champ de Mars and the Seine:
+
+- A 330 m puddled-iron tower: four curved lattice legs that merge into a single tapering lattice shaft
+- Diagonal X-bracing with horizontal belts on every face, corner rails and openwork so the sky shows through the structure
+- Four decorative lattice arches springing between the legs beneath the first platform
+- Three platforms at 57 m, 115 m and 276 m with friezes, railings and overhanging slabs
+- A summit campanile, dome, lantern, spire and antenna mast with cross arms and an aviation beacon
+- Pont d’Iéna with arched spandrel walls across the Seine, quays and trees
+- The Champ de Mars with central lawn, gravel alleys, clipped gardens and rows of plane trees
+- The Trocadéro side: gardens with parterres, a long reflecting basin, rows of trees and the two curved wings of the Palais de Chaillot
+- Haussmann’s Paris: blocks with cream limestone facades, window grids, wrought-iron balconies, lit windows, zinc mansard roofs and chimney stacks, receding into golden haze
+- A layered golden-hour sky with warm horizon glow, sunlit cloud edges and distant rooftop silhouettes
+
+The Eiffel Tower is modelled from its documented proportions and silhouette; the lattice pattern, surrounding city blocks and palace wings are procedural interpretation rather than a survey of individual members and buildings.
+
 ## Controls
 
 | Action | Control |
@@ -91,16 +127,17 @@ No trace of the biblical tower survives, so the reconstruction is necessarily in
 ## Rendering notes
 
 - WebGL2 fragment-shader ray marcher over a single procedural SDF scene for each monument
-- Scene shaders are compiled on demand and only the active scene program is kept on the GPU, so startup stays quick and drivers do not have to hold three large programs at once
+- The landing page renders no WebGL; a renderer is created when entering a scene and disposed when returning home
+- Scene shaders are compiled on demand and only the active scene program is kept on the GPU, so startup stays quick and drivers do not have to hold several large programs at once
 - Temporal accumulation with sub-pixel jitter when the camera is still
 - HDR render target with a soft threshold bloom and ACES-style tone mapping
 - Low internal resolution is upscaled with a light sharpen pass; the quality selector trades resolution for speed
-- Procedural normal detail gives stone, brick and plaster their relief; glazed brick uses a weathered ceramic response with sky reflection
-- The Babel scene adds traced water reflections, a layered procedural sky with dust haze, distant hills and soft fair-weather cloud, and real cast shadows from the tower, gatehouse, palms, bridge and city
+- Procedural normal detail gives stone, brick and plaster their relief; glazed brick, iron, zinc and windows use weathered or reflective responses
+- The Babel, Pharos and Eiffel scenes add traced water reflections, layered procedural skies with atmospheric haze, and real cast shadows from their architecture, trees and surrounding city
 
 ## Scope and accuracy
 
-Dimensions follow the documented metric figures for the Pantheon and Parthenon. The model is intentionally an interpretive real-time sculpture rather than a survey: ornament, surface weathering and some modern liturgical furnishings are approximations. The Pantheon is presented in isolation, without the surrounding Piazza della Rotonda buildings or the obelisk fountain. The Babel scene is an original interpretive reconstruction rather than a record of a lost building; its scale and setting are plausible rather than archaeologically attested.
+Dimensions follow the documented metric figures for the Pantheon, Parthenon and Eiffel Tower. The model is intentionally an interpretive real-time sculpture rather than a survey: ornament, surface weathering and some modern liturgical furnishings are approximations. The Pantheon is presented in isolation, without the surrounding Piazza della Rotonda buildings or the obelisk fountain. The Babel and Pharos scenes are interpretive reconstructions rather than records of lost buildings; the Eiffel Tower’s lattice members, Parisian surroundings and landmarks are stylised procedural approximations. Scales and settings are plausible rather than archaeologically or architecturally exact.
 
 ## Stack
 

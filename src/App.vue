@@ -5,7 +5,8 @@ import { PantheonRenderer, QUALITY_LEVELS } from './renderer/PantheonRenderer'
 
 const params = new URLSearchParams(window.location.search)
 const requestedScene = params.get('scene')
-const initialSceneId = requestedScene && SCENES[requestedScene] ? requestedScene : 'pantheon'
+const hasRequestedScene = Boolean(requestedScene && SCENES[requestedScene])
+const initialSceneId = hasRequestedScene ? requestedScene : 'pantheon'
 const initialScene = SCENES[initialSceneId]
 const requestedView = params.get('view')
 const initialView = requestedView && initialScene.views.some((view) => view.id === requestedView)
@@ -16,8 +17,9 @@ const initialSun = Number.isFinite(requestedSun) ? Math.min(1, Math.max(0, reque
 
 const canvas = ref(null)
 const renderer = shallowRef(null)
+const home = ref(!hasRequestedScene)
 const ready = ref(false)
-const loading = ref(true)
+const loading = ref(!home.value)
 const error = ref('')
 const activeScene = ref(initialSceneId)
 const activeView = ref(initialView)
@@ -69,42 +71,132 @@ const prefersReducedMotion = typeof window !== 'undefined' && window.matchMedia
   ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
   : false
 
-onMounted(async () => {
-  startedAt = performance.now()
-  document.title = `${sceneMeta.value.name} — An SDF Study`
+function syncUrl(sceneId, viewId) {
+  const url = new URL(window.location.href)
+  if (sceneId && SCENES[sceneId]) {
+    url.searchParams.set('scene', sceneId)
+    if (viewId) url.searchParams.set('view', viewId)
+    else url.searchParams.delete('view')
+  } else {
+    url.searchParams.delete('scene')
+    url.searchParams.delete('view')
+  }
+  window.history.replaceState(null, '', url)
+}
+
+function startHintTimer() {
+  window.clearTimeout(hintTimer)
+  hintVisible.value = true
   hintTimer = window.setTimeout(() => {
     hintVisible.value = false
   }, 9000)
+}
 
-  await nextTick()
+function notifyReady() {
+  const minimum = prefersReducedMotion ? 80 : 650
+  const remaining = Math.max(0, minimum - (performance.now() - startedAt))
+  readyTimer = window.setTimeout(() => {
+    ready.value = true
+    loading.value = false
+  }, remaining)
+}
 
+function handleCameraBreak() {
+  if (activeView.value) {
+    activeView.value = null
+    freeView.value = true
+    hintVisible.value = false
+    syncUrl(activeScene.value, null)
+  }
+}
+
+async function startRenderer(sceneId, viewId) {
+  if (!canvas.value) return
   try {
     renderer.value = new PantheonRenderer(canvas.value, {
-      onReady: () => {
-        const minimum = prefersReducedMotion ? 80 : 650
-        const remaining = Math.max(0, minimum - (performance.now() - startedAt))
-        readyTimer = window.setTimeout(() => {
-          ready.value = true
-          loading.value = false
-        }, remaining)
-      },
-      onCameraBreak: () => {
-        if (activeView.value) {
-          activeView.value = null
-          freeView.value = true
-          hintVisible.value = false
-        }
-      },
+      onReady: notifyReady,
+      onCameraBreak: handleCameraBreak,
     })
-
-    renderer.value.setScene(activeScene.value)
-    renderer.value.setView(viewById.value[activeView.value] || views.value[0], true)
+    renderer.value.setScene(sceneId)
+    renderer.value.setView(viewById.value[viewId] || views.value[0], true)
     renderer.value.setSun(sunValue.value)
     renderer.value.setQuality(quality.value)
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : String(caught)
     loading.value = false
   }
+}
+
+async function enterScene(id) {
+  const next = SCENES[id]
+  if (!next) return
+  const view = next.views.find((entry) => entry.id === next.defaultView) || next.views[0]
+  window.clearTimeout(readyTimer)
+  window.clearTimeout(wipeTimerA)
+  window.clearTimeout(wipeTimerB)
+  wiping.value = false
+  activeScene.value = id
+  activeView.value = view.id
+  freeView.value = false
+  infoOpen.value = false
+  qualityOpen.value = false
+  uiHidden.value = false
+  error.value = ''
+  ready.value = false
+  loading.value = true
+  startedAt = performance.now()
+  document.title = `${next.name} — An SDF Study`
+  syncUrl(id, view.id)
+  startHintTimer()
+
+  if (!home.value && renderer.value) {
+    try {
+      renderer.value.setScene(id)
+      renderer.value.setView(view, true)
+    } catch (caught) {
+      error.value = caught instanceof Error ? caught.message : String(caught)
+      loading.value = false
+    }
+    return
+  }
+
+  home.value = false
+  await nextTick()
+  // Let the loading screen paint before the large shader compiles.
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  await startRenderer(id, view.id)
+}
+
+function goHome() {
+  window.clearTimeout(readyTimer)
+  window.clearTimeout(hintTimer)
+  window.clearTimeout(wipeTimerA)
+  window.clearTimeout(wipeTimerB)
+  renderer.value?.dispose()
+  renderer.value = null
+  ready.value = false
+  loading.value = false
+  error.value = ''
+  wiping.value = false
+  infoOpen.value = false
+  qualityOpen.value = false
+  uiHidden.value = false
+  home.value = true
+  document.title = 'SDF Studies — Monuments in Light'
+  syncUrl(null, null)
+}
+
+onMounted(async () => {
+  startedAt = performance.now()
+  if (home.value) {
+    document.title = 'SDF Studies — Monuments in Light'
+    return
+  }
+  document.title = `${sceneMeta.value.name} — An SDF Study`
+  startHintTimer()
+  await nextTick()
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  await startRenderer(activeScene.value, activeView.value)
 })
 
 onBeforeUnmount(() => {
@@ -134,6 +226,8 @@ function selectScene(id) {
       wiping.value = false
       return
     }
+    syncUrl(id, view.id)
+    startHintTimer()
     freeView.value = false
     wipeTimerB = window.setTimeout(() => {
       wiping.value = false
@@ -162,6 +256,7 @@ function selectView(id) {
     renderer.value.setView(view, true)
     activeView.value = id
     freeView.value = false
+    syncUrl(activeScene.value, id)
     wipeTimerB = window.setTimeout(() => {
       wiping.value = false
     }, 120)
@@ -235,7 +330,64 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
+  <div v-if="home" class="landing">
+    <div class="landing-grain" aria-hidden="true"></div>
+    <header class="landing-hero">
+      <div class="landing-topline">
+        <span class="eyebrow-dot"></span>
+        <span>SDF Studies</span>
+        <span class="landing-topline-sep">/</span>
+        <span>Real-time WebGL2</span>
+      </div>
+      <h1>Monuments,<br /><em>drawn in light.</em></h1>
+      <p class="landing-intro">
+        Five reconstructions built from signed distance fields — no meshes, no textures,
+        only mathematics, light and atmosphere. Choose a monument to step inside.
+      </p>
+      <div class="landing-scroll-hint" aria-hidden="true">
+        <span class="landing-scroll-rule"></span>
+        <span>Scroll to explore</span>
+      </div>
+    </header>
+
+    <main class="scene-index" aria-label="Monuments">
+      <article
+        v-for="scene in SCENE_LIST"
+        :key="scene.id"
+        class="scene-section"
+        :style="{ '--accent': scene.accent }"
+      >
+        <div class="scene-section-number">{{ scene.homeNumber }}</div>
+        <div class="scene-section-main">
+          <div class="scene-section-meta">
+            <span>{{ scene.eyebrow[1] }}</span>
+            <span class="scene-meta-dot" aria-hidden="true"></span>
+            <span>{{ scene.year }}</span>
+          </div>
+          <h2>{{ scene.name }}</h2>
+          <p>{{ scene.summary }}</p>
+          <button class="scene-enter" type="button" @click="enterScene(scene.id)">
+            <span>Enter the scene</span>
+            <svg viewBox="0 0 18 18" aria-hidden="true">
+              <path d="M4 14 14 4M6 4h8v8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+        </div>
+        <div class="scene-section-mark" aria-hidden="true">
+          <span class="scene-mark-label">Height</span>
+          <span class="scene-mark-value">{{ scene.scaleLabel }}</span>
+        </div>
+      </article>
+    </main>
+
+    <footer class="landing-footer">
+      <span>Pantheon · Parthenon · Babel · Pharos · Eiffel</span>
+      <span>Ray-marched in WebGL2</span>
+    </footer>
+  </div>
+
   <div
+    v-else
     class="experience"
     :class="{
       'is-ready': ready,
@@ -251,6 +403,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
     <div class="ui" :aria-hidden="uiHidden" :inert="uiHidden ? '' : null">
       <header class="masthead">
+        <button class="home-link" type="button" @click="goHome">
+          <span aria-hidden="true">←</span>
+          <span>All scenes</span>
+        </button>
         <div class="eyebrow">
           <span class="eyebrow-dot"></span>
           <span>{{ sceneMeta.eyebrow[0] }}</span>
